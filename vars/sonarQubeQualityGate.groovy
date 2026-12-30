@@ -4,6 +4,11 @@ def call(Map config = [:]) {
         echo "⏭️ USE_EXISTING_IMAGE aktif → SonarQube Quality Gate atlandı."
         return
     }
+    // Analiz PULL_EXISTING=1'de atlanıyor (bkz. sonarQubeAnalysis) → beklenecek sonuç yok.
+    if (env.PULL_EXISTING == '1') {
+        echo "⏭️ Hiçbir serviste değişiklik yok (PULL_EXISTING=1) → SonarQube Quality Gate atlandı."
+        return
+    }
     def bar = '═' * 60
     // Webhook hiç gelmezse adım süresiz asılı kalırdı; yalnızca job seviyesindeki timeout
     // kurtarırdı (örnek Jenkinsfile'da 19999 sn ~ 5,5 saat) ve o süre boyunca bir executor

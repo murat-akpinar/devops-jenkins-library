@@ -2,20 +2,26 @@
 // değişti mi? Baseline `GIT_PREVIOUS_SUCCESSFUL_COMMIT` DEĞİL, imaja basılmış
 // 'org.opencontainers.image.revision' label'ıdır.
 //
-// NİÇİN VAR: `git submodule update --remote` kullanan pipeline'larda superproject'in
-// gitlink pointer'ı bump'lanmaz. `checkDiff`'in submodule dalı pinlenmiş (bayat) SHA ile
-// submodule HEAD'ini karşılaştırdığı için ikisi ASLA eşit olmaz: her build "değişti" der,
-// atlama mekanizması hiç çalışmaz ve değişmemiş servisler de sıfırdan build edilir.
-// Bu fonksiyon baseline'ı git yerine registry'den okur, pointer bump'ı gerektirmez.
+// NİÇİN VAR — iki durumda `GIT_PREVIOUS_SUCCESSFUL_COMMIT` yanlış baseline'dır:
 //
-// `checkDiff` yerine KULLANILMAZ, onun alternatifidir: `--remote` kullanmayan, pointer'ı
-// düzgün pinlenen repolarda `checkDiff` doğru çalışır ve registry'ye hiç gitmez.
+//  1) Tag tekrar kullanımı: hafta 1 test-v1.0 (commit A), hafta 2 test-v2.0 (B), hafta 3
+//     yine test-v1.0 (C). Son başarılı build B olduğu için diff B..C'ye bakar; yalnızca
+//     A..B arasında değişen servis "değişiklik YOK" sayılır ve Nexus'taki A imajı deploy
+//     edilir — hafta 2'nin değişiklikleri sessizce kaybolur. Label baseline'ı A'dır,
+//     diff A..C'ye bakar.
+//  2) `git submodule update --remote`: superproject'in gitlink pointer'ı bump'lanmaz,
+//     `checkDiff`'in submodule dalı bayat SHA ile karşılaştırır ve her build "değişti" der.
+//
+// Diff Check'te `checkDiff(prev, curr)` yerine bunu kullanın. Normal dizinlerde asıl diff
+// yine `checkDiff` ile yapılır (path listesi + submodule kuralları aynen geçerli); burada
+// değişen tek şey baseline commit'idir.
 //
 // Kullanım:
 //   def changed = imageRevisionChanged([
-//       imageName   : resolveImageName(svc.name, svc.image_name),
+//       imageName   : svc.image_name ?: svc.name,
 //       version     : env.VERSION,
-//       path        : svc.path,
+//       path        : svc.path,          // build context; label bu path'ten üretilir
+//       paths       : svc.diff_paths,    // opsiyonel: diff'te izlenecek yollar (yoksa path)
 //       nexusRegistryUrl: env.NEXUS_REGISTRY_URL,
 //       registryPath: env.REGISTRY_PATH
 //   ])
@@ -33,6 +39,12 @@ def call(Map config) {
     def registryPath = config.registryPath
     def labelKey = config.labelKey ?: 'org.opencontainers.image.revision'
     def credentialId = config.credentialId
+    def paths = ((config.paths instanceof Collection) ? config.paths : [config.paths])
+        .collect { it?.toString()?.trim() }
+        .findAll { it }
+    if (!paths) {
+        paths = [path]
+    }
 
     if (!imageName?.toString()?.trim() || !version?.toString()?.trim() || !path) {
         echo "⚠️ imageRevisionChanged: imageName/version/path eksik → değişti kabul edildi"
@@ -45,22 +57,26 @@ def call(Map config) {
         return true
     }
 
-    def currentSha = servicePathRevision(path)
-    if (!currentSha) {
-        echo "⚠️ [${path}] mevcut commit okunamadı → değişti kabul edildi"
-        return true
-    }
-
-    if (builtSha == currentSha) {
-        return false
-    }
-
     def escaped = path.replace("'", "'\\''")
     def isSubmodule = (sh(script: "test -f '${escaped}/.git'", returnStatus: true) == 0)
 
-    // SHA'lar farklı olsa bile ilgili path'te içerik değişmemiş olabilir (ör. başka bir
-    // servisin dizini değişmiş). Karar içerik diff'ine göre verilir.
     if (isSubmodule) {
+        // Label submodule'ün commit'ini taşır; submodule dışındaki diff_paths için
+        // superproject baseline'ı yok → karşılaştırılamaz, güvenli tarafta kal.
+        def bare = { p -> p.replaceAll('/+$', '') } // 'api' ile 'api/' aynı yol
+        def extra = paths.findAll { bare(it) != bare(path) }
+        if (extra) {
+            echo "ℹ️ [${path}] submodule servisinde ek diff_paths (${extra.join(', ')}) label ile karşılaştırılamaz → değişti kabul edildi"
+            return true
+        }
+        def currentSha = servicePathRevision(path)
+        if (!currentSha) {
+            echo "⚠️ [${path}] mevcut commit okunamadı → değişti kabul edildi"
+            return true
+        }
+        if (builtSha == currentSha) {
+            return false
+        }
         // Label submodule'ün kendi commit'ini taşır → karşılaştırma submodule reposunda.
         if (sh(script: "git -C '${escaped}' cat-file -e ${builtSha}^{commit}", returnStatus: true) != 0) {
             echo "ℹ️ [${path}] label'daki commit ${builtSha.take(8)} submodule klonunda yok → değişti kabul edildi"
@@ -69,10 +85,13 @@ def call(Map config) {
         return sh(script: "git -C '${escaped}' diff --quiet ${builtSha} HEAD", returnStatus: true) != 0
     }
 
-    // Normal dizin: label superproject commit'ini taşır → path'e kapsamlı diff.
+    // Normal dizin: label superproject commit'ini taşır. Diff checkDiff'e bırakılır — path
+    // listesi, diff_paths içindeki submodule'ler ve checkout edilmemiş submodule kuralı
+    // tek yerde kalsın. SHA eşitliği kısayolu bilerek yok: diff_paths'te `--remote` ile
+    // ilerleyen bir submodule varsa superproject HEAD aynı kalırken içerik değişmiş olabilir.
     if (sh(script: "git cat-file -e ${builtSha}^{commit}", returnStatus: true) != 0) {
-        echo "ℹ️ [${path}] label'daki commit ${builtSha.take(8)} bu klonda yok → değişti kabul edildi"
+        echo "ℹ️ [${path}] label'daki commit ${builtSha.take(8)} bu klonda yok (shallow clone?) → değişti kabul edildi"
         return true
     }
-    return sh(script: "git diff --quiet ${builtSha}..HEAD -- '${escaped}'", returnStatus: true) != 0
+    return checkDiff(paths, builtSha, 'HEAD', [failOpen: true, labelBaseline: false]) == 1
 }

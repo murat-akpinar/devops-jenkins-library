@@ -66,6 +66,10 @@ devops-jenkins-library/
 │   ├── imageLabelOnNexus.groovy       # Nexus'taki imajın label değerini okur
 │   ├── servicePathRevision.groovy     # Servis path'inin commit'i (submodule farkında)
 │   ├── buildLabel.groovy              # Build History'de "#42 prod-v1.2" etiketi
+│   ├── tagCheckStage.groovy           # Hazır stage gövdesi: Tag Check
+│   ├── diffCheckStage.groovy          # Hazır stage gövdesi: Diff Check
+│   ├── buildAndPushStage.groovy       # Hazır stage gövdesi: Build & Push
+│   ├── runTestsStage.groovy           # Hazır stage gövdesi: Run Tests
 │   ├── buildAndPushService.groovy     # Docker build & push
 │   ├── pullService.groovy             # Sunucuya Docker image pull
 │   ├── runTestsInContainer.groovy     # Container'da test çalıştırma
@@ -301,6 +305,25 @@ sonarQubeQualityGate()
 
 ---
 
+### Hazır stage gövdeleri
+
+`tagCheckStage()`, `diffCheckStage()`, `buildAndPushStage()` ve `runTestsStage()`, her Jenkinsfile'a kopyalanan stage gövdelerinin yerini alır. Yapılandırmayı `services.yml`'den ve Initialize'da set edilen env değişkenlerinden okurlar; Jenkinsfile'da helper fonksiyon gerekmez. Bu sırayla çağrılmalıdır:
+
+```groovy
+stage('Tag Check on Nexus')     { steps { tagCheckStage() } }      // TAG_EXISTS_<SERVIS>
+stage('Diff Check')             { steps { diffCheckStage() } }     // DO_<SERVIS>, PULL_EXISTING
+stage('SonarQube Analysis')     { steps { sonarQubeAnalysis(env.SONAR_SERVER) } }
+stage('SonarQube Quality Gate') { steps { sonarQubeQualityGate() } }
+stage('Build & Push Services')  { steps { buildAndPushStage() } }
+stage('Run Tests')              { steps { runTestsStage() } }
+```
+
+- Hiçbir servis değişmediyse `PULL_EXISTING=1` olur: Sonar ve build atlanır, mevcut imajlar yine deploy edilir. Sonar'ın atlanabilmesi için Diff Check'ten **sonra** çağrılması gerekir.
+- `runTestsStage`, `PULL_EXISTING=1` iken de testleri çalıştırır; testi düşen bir imaj, build tekrarlanınca test edilmeden deploy edilemez.
+- Hepsi opsiyonel `servicesFile` alır (varsayılan: `SERVICES_FILE` env ya da `services.yml`).
+
+---
+
 ### `checkTagOnNexus(serviceName, version, nexusUrl, registryPath[, credentialId])`
 
 Nexus registry'de belirtilen tag'in mevcut olup olmadığını kontrol eder.
@@ -334,11 +357,12 @@ Belirtilen path(ler)de git diff kontrolü yapar.
 **`options.failOpen`** — baseline (önceki başarılı commit) yokken ne döneceği:
 `false` (varsayılan) → `0`, yani "değişiklik yok"; `true` → `1`, yani "bilinmiyor, build et".
 Varsayılan geriye dönük uyumluluk için korundu ama ters yönde güvenlidir: ilk build'de
-hiçbir servis deploy edilmez. `Example/Jenkins_example.groovy` bunu çağıran tarafta
-`hasBaseline` kontrolüyle telafi ediyor; fonksiyonu doğrudan kullanıyorsanız
+hiçbir servis deploy edilmez. Fonksiyonu doğrudan kullanıyorsanız
 `[failOpen: true]` verin.
 
 **Submodule desteği:** Bir path git submodule ise (örn. `--remote` ile checkout edilmişse), submodule kendi reposunda yeni commit almış olsa bile superproject'teki gitlink pointer'ı hiç bump'lanmamış olabilir. Bu tür path'lerde superproject diff'i yerine, submodule'ün şu anki `HEAD`'i superproject'te en son pinlenmiş SHA ile karşılaştırılır — pointer bump şart değildir.
+
+> **Baseline otomatik olarak imajın commit label'ıdır.** `GIT_PREVIOUS_SUCCESSFUL_COMMIT`, aynı tag tekrar seçildiğinde (`test-v1.0` → `test-v2.0` → `test-v1.0`) aradaki değişiklikleri kaçırır ve eski imaj deploy edilir. Bu yüzden `env.VERSION`, `env.NEXUS_URL`, `env.REGISTRY_PATH` tanımlıysa ve verilen path `services.yml`'de **tek** servise aitse (`diff_paths` ya da `path`), `checkDiff` `prevCommit`'i yok sayıp `imageRevisionChanged`'e devreder. Eşleşme yoksa sebebini loglar ve `prevCommit`'i kullanır. Kapatmak için: `[labelBaseline: false]`.
 
 ```groovy
 def changed = checkDiff(svc.path, env.GIT_PREVIOUS_SUCCESSFUL_COMMIT, env.GIT_COMMIT)
@@ -351,7 +375,7 @@ def coklu   = checkDiff(['backend/', 'shared/'], prev, curr)   // birden fazla p
 
 ### `imageRevisionChanged(config)`
 
-`checkDiff`'e alternatif: baseline `GIT_PREVIOUS_SUCCESSFUL_COMMIT` değil, **registry'deki imaja basılmış** `org.opencontainers.image.revision` label'ıdır. `git submodule update --remote` kullanan (gitlink pointer'ı bump'lanmayan) repolarda `checkDiff` her build'de "değişti" der; bu fonksiyon o durumda doğru çalışır.
+Diff Check için önerilen yol (`diffCheckStage` bunu kullanır): baseline `GIT_PREVIOUS_SUCCESSFUL_COMMIT` değil, **registry'deki imaja basılmış** `org.opencontainers.image.revision` label'ıdır. `GIT_PREVIOUS_SUCCESSFUL_COMMIT` iki durumda yanlış sonuç verir: aynı tag tekrar kullanıldığında ve `git submodule update --remote` kullanan (gitlink pointer'ı bump'lanmayan) repolarda. Atlamanın çalışması için checkout'ta yeterli git geçmişi olmalıdır; shallow clone'da label'daki commit bulunamazsa servis build edilir. `path` bir submodule ise ek `diff_paths` desteklenmez, servis her zaman build edilir.
 
 `buildAndPushService` bu label'ı her imaja otomatik basar (`servicePathRevision` ile: submodule ise submodule'ün kendi HEAD'i, değilse superproject HEAD'i). Label yoksa, commit klonda bulunamıyorsa ya da registry'ye ulaşılamıyorsa `true` (build et) döner.
 
@@ -360,6 +384,7 @@ def changed = imageRevisionChanged([
     imageName       : imageName,
     version         : env.VERSION,
     path            : svc.path,
+    paths           : svc.diff_paths,   // opsiyonel: izlenecek yollar (yoksa path)
     nexusRegistryUrl: env.NEXUS_REGISTRY_URL,
     registryPath    : env.REGISTRY_PATH
 ])
@@ -516,7 +541,7 @@ Servisi sunucuya deploy eder.
 | `sshUser` | ❌ | SSH kullanıcı adı (varsayılan: `your-user`) |
 | `sshPort` | ❌ | SSH portu (varsayılan: `22`) |
 | `runCompose` | ❌ | `docker compose up -d` çalıştır (varsayılan: `true`) |
-| `composeWaitTimeout` | ❌ | `docker compose up --wait` için `--wait-timeout` (saniye, varsayılan: `180`) |
+| `composeWaitTimeout` | ❌ | `docker compose up --wait` için `--wait-timeout` (saniye, varsayılan: `420`) |
 | `pruneImages` | ❌ | Compose sonrası deploy host'unda **yalnızca bu build'de deploy edilen imajların** eski sürüm tag'lerini sil (varsayılan: `true`). Container'ların kullandığı tag'lere dokunulmaz. |
 | `forceRecreate` | ❌ | `up -d --force-recreate` (varsayılan: `true`). Değişmeyen nginx'in eski upstream IP'sinde kalıp 502 vermesini önler. DB/Redis gibi yenilenmemesi gereken servis varsa `false` verin. |
 | `composeWait` | ❌ | `up -d --wait` kullan (varsayılan: `true`). İşini yapıp çıkan migration/init container'ı olan projelerde `false` verin — `--wait` böyle bir container'da hata döndürür. |
@@ -525,6 +550,8 @@ Servisi sunucuya deploy eder.
 **Compose davranışı:** `docker compose down` artık çalıştırılmıyor — gereksiz kesinti yaratıyordu ve `up -d` zaten yalnızca config/imajı değişen container'ı yeniden oluşturuyor. Sabit `sleep` yerine `up -d --wait` kullanılıyor: container'lar healthy (healthcheck yoksa running) olana kadar beklenir, olmazsa adım hata verir. Compose'dan sonra `docker image prune -f` yalnızca yeni deploy'un dangling bıraktığı imajları siler; başka bir tag'e bağlı imajlara dokunulmaz. Compose dosyasının kopyalanması ile çalıştırılması ayrı takip edilir; aynı host'u paylaşan servislerde dosyayı ilk servis kopyalar, `up`ı yalnızca sonuncusu çalıştırır.
 
 Ek olarak: `--wait` erken "unhealthy" ile dönerse `composeWaitTimeout` dolana kadar durum tekrar yoklanır (yavaş açılan servisler yanlışlıkla fail olmaz); compose logları başarısızlıkta da basılır. Compose'daki `./dizin:/var/log/...` bind mount'ları için host dizini oluşturulur ve non-root container kullanıcısına `setfacl` ile yazma izni verilir (host'ta `acl` paketi gerekir). `extra_files` hedefi `rm -rf` için çok sığsa (`/app/<appName>` gibi) deploy durdurulur. `.env` değerleri çift tırnakla yazılır; `"`, `\`, `$` içeren şifreler bozulmaz.
+
+`compose up`'tan önce iki kontrol yapılır: (1) Compose dosyasında kullanılıp `.env`'de karşılığı olmayan `${VAR}` varsa deploy **durdurulur**; compose bunları sessizce boş string yapar. Bilerek boş kalacaksa `${VAR:-}` yazın. (2) Compose'un istediği `<imaj>:<version>` imajlarından host'ta olmayanlar (bu build'de değişmediği için çekilmeyenler) Nexus'tan tamamlanır.
 
 ```groovy
 deployService([
@@ -566,6 +593,7 @@ deployService([
 | `credentialsMap` | ❌ | `.env`'e yazılacak credentials (`collectCredentials()` çıktısı) |
 | `servicesFile` | ❌ | services.yml yolu (varsayılan: `SERVICES_FILE` env ya da `services.yml`) |
 | `pruneImages` / `forceRecreate` | ❌ | `deployService`'e aktarılır (verilmezse onun varsayılanı: `true`) |
+| `composeWaitTimeout` | ❌ | `deployService`'e aktarılır (saniye, varsayılan: `420`) |
 | `sshUser` / `sshPort` | ❌ | Servis kendi değerini tanımlamadığında kullanılacak varsayılanlar |
 
 Hedef sunucular şu sırayla çözülür: `DEPLOY_TARGETS` env → servisin kendi `deploy_targets` alanı → `GLOBAL_TARGETS` (Initialize stage'inde `environments.<ortam>`'dan set edilir) → `IP1`..`IP4`.
@@ -842,6 +870,7 @@ services:
 |------|---------|----------|
 | `name` | ✅ | Servis adı |
 | `path` | ✅ | Servis dizini (git diff için) |
+| `diff_paths` | ❌ | Git diff'te izlenecek yol listesi (varsayılan: `path`) |
 | `dockerfile` | ✅ | Dockerfile yolu |
 | `image_name` | ✅ | Docker imaj adı |
 | `env_file` | ❌ | .env dosyası yolu (ilk servis için Git'ten kopyalanır) |
@@ -943,6 +972,10 @@ sabitlemek için: `@Library('devops-jenkins-library@v2.0') _`
 | checkov/osv quality gate yalnızca bu build'in tag'ini değerlendiriyor | Eski bir tag'in kötü notu sonraki build'leri fail ettirmiyor | — |
 | Checkov/OSV taramasına `.env`, `node_modules`, `.git` vb. **gönderilmiyor** | Sırlar tarama sunucusunda kalmıyor, yükleme hızlanıyor | — |
 | Tüm `ssh`/`scp` çağrıları bağlantı çoğullama kullanıyor | Deploy başına ~100 SSH handshake yerine host başına tek oturum | `sshOptions([multiplex: false])` |
+| Diff Check baseline'ı artık imajın commit label'ı; eski Jenkinsfile'lardaki `checkDiff` çağrıları da otomatik geçer | Tag tekrar kullanıldığında eski imaj deploy edilmiyor; label'ı olmayan imajlar bir kez yeniden build edilir | `checkDiff(..., [labelBaseline: false])` |
+| Compose'da kullanılıp `.env`'de olmayan `${VAR}` deploy'u durduruyor | Boş şifre/port ile "başarılı" deploy olmuyor | `${VAR:-}` |
+| `composeWaitTimeout` varsayılanı 180 → 420 sn | Yavaş açılan servisler yanlışlıkla fail olmuyor | `composeWaitTimeout: 180` |
+| `PULL_EXISTING=1` iken Sonar analizi ve gate atlanıyor | Değişiklik yokken tekrar tarama yapılmıyor (Diff Check'ten sonra çağrılıyorsa) | — |
 
 **Güvenlik düzeltmesi:** `pullService`, `runTestsInContainer` ve `trivyScan` Nexus şifresini
 shell komut satırına gömüyordu; değer agent'ta (ve DockerScan sunucusunda) `ps aux` ile

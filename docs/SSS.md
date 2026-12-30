@@ -131,21 +131,20 @@ services:
 
 ### Q6: Birden fazla servis için farklı .env dosyaları kullanabilir miyim?
 
-**Cevap:** Teknik olarak mümkün, ancak **önerilmez**. Sunucuda tüm servisler için tek bir merkezi `.env` dosyası kullanılır.
+**Cevap:** Mümkün ve çalışır, ancak **önerilmez**. Sunucuda tek merkezi bir `.env` dosyası var; her servisin `env_file`'ı sırası geldiğinde bu dosyanın **üzerine merge edilir**.
 
 **Örnek:**
 ```yaml
 services:
   - name: backend
-    env_file: backend/.env  # İlk servis için kullanılır
+    env_file: backend/.env   # /app/${APP}/.env olarak yazılır
   - name: frontend
-    env_file: frontend/.env  # Belirtilse bile kullanılmaz
+    env_file: frontend/.env  # aynı dosyaya merge edilir, çakışan anahtarı EZER
 ```
 
 **Nasıl çalışıyor:**
-- İlk servis (backend) deploy edilirken `backend/.env` Git'ten kopyalanır, `/app/${APP}/.env` olarak sunucuya yazılır
-- Diğer servisler (frontend) deploy edilirken sunucudaki mevcut `.env` okunur, sadece `VERSION` güncellenir
-- Frontend'in `env_file` belirtilse bile kullanılmaz (backend'in `.env`'i korunur)
+- Her serviste sunucudaki mevcut `.env` **taban** alınır, servisin `env_file`'ı onun üstüne merge edilir; önceki servislerin yazdığı anahtarlar korunur
+- **Aynı anahtar iki dosyada varsa son deploy edilen servisin değeri kalır**; `env_file` vermeyen servis mevcut `.env`'i olduğu gibi kullanır
 
 **Öneri:** Tek bir merkezi `.env` dosyası kullanmak daha basit ve yönetilebilirdir.
 

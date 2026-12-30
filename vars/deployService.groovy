@@ -243,7 +243,7 @@ def call(Map config) {
     def forceRecreate = (config.forceRecreate != null ? config.forceRecreate.toString() == 'true' : true)
     // compose up --wait için toplam bekleme süresi (sn). Yavaş açılan servisler (ilk deploy'da
     // migration vb.) healthcheck start_period'una göre bunu Jenkinsfile'dan büyütebilir.
-    def composeWaitTimeout = (config.composeWaitTimeout ?: 180).toString().toInteger()
+    def composeWaitTimeout = (config.composeWaitTimeout ?: 420).toString().toInteger()
     // `--wait`, işini yapıp çıkan (exit 0) container'larda hata döndürür — migration/init
     // container'ı olan projeler bunu kapatmak için composeWait: false verir.
     def composeWait = (config.composeWait != null) ? (config.composeWait.toString() == 'true') : true
@@ -634,8 +634,51 @@ def call(Map config) {
             echo "  ⚠️  --wait desteklenmiyor → `up -d` sonrası sağlık beklenmeyecek"
         }
         def composeBase = "cd /app/${appName} && docker compose -f ${dockerComposeRemoteFile}${shouldCreateEnv ? ' --env-file .env' : ''}"
+        // compose, .env'de KARSILIGI OLMAYAN ${VAR}'i sessizce bos string yapiyor (Dockerfile ya
+        // da uygulama varsayilanina DONMEZ): bos ASPNETCORE_URLS, bos upstream portu, bos sifre.
+        // Deploy "basarili" gorunup servis yanlis ayarla kaliyor; sebep gunler sonra bulunuyor.
+        // `config` bu degiskenleri uyari olarak listeliyor, burada deploy'u durduruyoruz.
+        // LC_ALL=C: tr_TR'de [A-Za-z] 'I' harfini dislar, or. DB_HOST yakalanip REDIS_URL kacardi.
+        def tanimsizDegiskenler = sh(
+            script: """ssh ${SSH_P} ${sshUser}@${deployIp} "${composeBase} config -q" 2>&1 | LC_ALL=C sed -n 's/.*The [\\"]*\\([A-Za-z_][A-Za-z_0-9]*\\)[\\"]* variable is not set.*/\\1/p' | sort -u""",
+            returnStdout: true
+        ).trim()
+        if (tanimsizDegiskenler) {
+            def tanimsizListe = tanimsizDegiskenler.split('\n').join(', ')
+            error """⛔ [${serviceName}] ${deployIp}: compose dosyasindaki su degiskenler .env'de yok -> compose bunlari BOS STRING yapar:
+  ${tanimsizListe}
+  ℹ️ Degeri .env'e tasiyin (services.yml -> env_file ya da Jenkinsfile environment{} credential'i)
+     ya da bilerek bos kalacaksa compose'da varsayilan verin: \${VAR:-varsayilan}"""
+        }
         sh """
             ssh ${SSH_P} ${sshUser}@${deployIp} "sudo chown -R ${sshUser}:${sshUser} /app/${appName}/"
+        """
+        // Bu build'de değişmediği için çekilmeyen servislerin <imaj>:<version>'ı host'ta
+        // olmayabilir: aynı tag tekrar kullanıldığında (test-v1.0 → test-v2.0 → test-v1.0)
+        // aradaki deploy'un eski tag temizliği onu silmiş olur ve compose up kısa adlı imajı
+        // hiçbir yerden çekemez. compose'un istediği ':<version>' imajlarından eksik olan
+        // Nexus'tan tamamlanır. Registry önekli ('/' içeren) imajlara dokunulmaz, compose
+        // onları kendi çeker.
+        // shortcut: host'ta tag varsa içeriği Nexus'la karşılaştırılmaz; aynı tag farklı
+        // host'lara farklı zamanlarda deploy ediliyorsa digest kontrolü eklenmeli.
+        sh """
+            ssh ${SSH_P} ${sshUser}@${deployIp} sh -s <<'EKSIK_IMAJ'
+for img in \$(${composeBase} config --images 2>/dev/null); do
+    case "\$img" in
+        */*) continue ;;
+        *:${version}) ;;
+        *) continue ;;
+    esac
+    docker image inspect "\$img" >/dev/null 2>&1 && continue
+    echo "📥 \$img host'ta yok (bu build'de değişmedi) → Nexus'tan çekiliyor"
+    src="${nexusRegistry}/repository/${registryPath}/\$img"
+    # Hata deploy'u düşürmez: imaj compose'un build: ile ürettiği bir imaj olabilir;
+    # gerçekten eksikse compose up kendi hatasını verir.
+    docker pull "\$src" || { echo "⚠️ \$src çekilemedi → compose up'a bırakıldı"; continue; }
+    docker tag "\$src" "\$img"
+    docker rmi "\$src" >/dev/null 2>&1 || true
+done
+EKSIK_IMAJ
         """
         bindMountIzinleriniAyarla(SSH_P, "${sshUser}@${deployIp}", appName, dockerComposeRemoteFile,
                                   deployedImagesByHost[hostKey])

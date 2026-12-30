@@ -66,6 +66,10 @@ devops-jenkins-library/
 │   ├── imageLabelOnNexus.groovy       # Reads a label value of an image on Nexus
 │   ├── servicePathRevision.groovy     # Commit of a service path (submodule-aware)
 │   ├── buildLabel.groovy              # "#42 prod-v1.2" label in Build History
+│   ├── tagCheckStage.groovy           # Ready-made stage body: Tag Check
+│   ├── diffCheckStage.groovy          # Ready-made stage body: Diff Check
+│   ├── buildAndPushStage.groovy       # Ready-made stage body: Build & Push
+│   ├── runTestsStage.groovy           # Ready-made stage body: Run Tests
 │   ├── buildAndPushService.groovy     # Docker build & push
 │   ├── pullService.groovy             # Docker image pull to server
 │   ├── runTestsInContainer.groovy     # Run tests in container
@@ -301,6 +305,25 @@ sonarQubeQualityGate()
 
 ---
 
+### Ready-made stage bodies
+
+`tagCheckStage()`, `diffCheckStage()`, `buildAndPushStage()` and `runTestsStage()` replace the stage bodies that used to be copied into every Jenkinsfile. They read their configuration from `services.yml` and the env variables set in Initialize; no helper functions are needed in the Jenkinsfile. Call them in this order:
+
+```groovy
+stage('Tag Check on Nexus')     { steps { tagCheckStage() } }      // TAG_EXISTS_<SERVICE>
+stage('Diff Check')             { steps { diffCheckStage() } }     // DO_<SERVICE>, PULL_EXISTING
+stage('SonarQube Analysis')     { steps { sonarQubeAnalysis(env.SONAR_SERVER) } }
+stage('SonarQube Quality Gate') { steps { sonarQubeQualityGate() } }
+stage('Build & Push Services')  { steps { buildAndPushStage() } }
+stage('Run Tests')              { steps { runTestsStage() } }
+```
+
+- When no service changed, `PULL_EXISTING=1` is set: Sonar and the build are skipped, the existing images are still deployed. Sonar can only be skipped if it is called **after** Diff Check.
+- `runTestsStage` also runs the tests when `PULL_EXISTING=1`, so an image that failed its tests cannot be deployed untested by re-running the build.
+- All of them accept an optional `servicesFile` (default: `SERVICES_FILE` env or `services.yml`).
+
+---
+
 ### `checkTagOnNexus(serviceName, version, nexusUrl, registryPath[, credentialId])`
 
 Checks whether the specified tag exists in the Nexus registry.
@@ -334,10 +357,11 @@ Checks for git diff at the specified path(s).
 **`options.failOpen`** — what to return when there is no baseline (no previous successful commit):
 `false` (default) → `0`, "no changes"; `true` → `1`, "unknown, build it". The default is kept for
 backward compatibility but is safe in the wrong direction: on a first build nothing is deployed.
-`Example/Jenkins_example.groovy` compensates at the call site with its `hasBaseline` check; if you
-call the function directly, pass `[failOpen: true]`.
+If you call the function directly, pass `[failOpen: true]`.
 
 **Submodule support:** if a path is a git submodule (checked out with `--remote`, for example), the superproject's gitlink pointer may never be bumped even though the submodule itself has new commits. For such paths the submodule's current `HEAD` is compared against the SHA last pinned in the superproject, instead of diffing the superproject, so changes are detected without a pointer bump.
+
+> **The baseline is automatically the image's commit label.** With `GIT_PREVIOUS_SUCCESSFUL_COMMIT`, re-selecting a tag (`test-v1.0` → `test-v2.0` → `test-v1.0`) misses the changes in between and deploys the old image. So when `env.VERSION`, `env.NEXUS_URL` and `env.REGISTRY_PATH` are set and the given path belongs to exactly **one** service in `services.yml` (by `diff_paths` or `path`), `checkDiff` ignores `prevCommit` and delegates to `imageRevisionChanged`. With no match it logs the reason and uses `prevCommit`. To disable: `[labelBaseline: false]`.
 
 ```groovy
 def changed = checkDiff(svc.path, env.GIT_PREVIOUS_SUCCESSFUL_COMMIT, env.GIT_COMMIT)
@@ -350,7 +374,7 @@ A path declared as a submodule in `.gitmodules` but not checked out is treated a
 
 ### `imageRevisionChanged(config)`
 
-Alternative to `checkDiff`: the baseline is not `GIT_PREVIOUS_SUCCESSFUL_COMMIT` but the `org.opencontainers.image.revision` label **stamped on the image in the registry**. In repos using `git submodule update --remote` (gitlink pointer never bumped), `checkDiff` reports "changed" on every build; this function handles that case correctly.
+The recommended Diff Check (used by `diffCheckStage`): the baseline is not `GIT_PREVIOUS_SUCCESSFUL_COMMIT` but the `org.opencontainers.image.revision` label **stamped on the image in the registry**. `GIT_PREVIOUS_SUCCESSFUL_COMMIT` is wrong in two cases: when a tag is reused, and in repos using `git submodule update --remote` (gitlink pointer never bumped). Skipping needs enough git history in the checkout; if a shallow clone lacks the labelled commit, the service is built. When `path` is a submodule, extra `diff_paths` are not supported and the service is always built.
 
 `buildAndPushService` stamps this label on every image automatically (via `servicePathRevision`: the submodule's own HEAD for submodules, otherwise the superproject HEAD). Returns `true` (build) when the label is missing, the commit is not in the clone, or the registry is unreachable.
 
@@ -359,6 +383,7 @@ def changed = imageRevisionChanged([
     imageName       : imageName,
     version         : env.VERSION,
     path            : svc.path,
+    paths           : svc.diff_paths,   // optional: paths to watch (default: path)
     nexusRegistryUrl: env.NEXUS_REGISTRY_URL,
     registryPath    : env.REGISTRY_PATH
 ])
@@ -515,7 +540,7 @@ Deploys a service to the target server.
 | `sshUser` | ❌ | SSH username (default: `your-user`) |
 | `sshPort` | ❌ | SSH port (default: `22`) |
 | `runCompose` | ❌ | Run `docker compose up -d` (default: `true`) |
-| `composeWaitTimeout` | ❌ | `--wait-timeout` for `docker compose up --wait`, in seconds (default: `180`) |
+| `composeWaitTimeout` | ❌ | `--wait-timeout` for `docker compose up --wait`, in seconds (default: `420`) |
 | `pruneImages` | ❌ | After compose, remove old version tags of **only the images deployed in this build** on the deploy host (default: `true`). Tags used by containers are never touched. |
 | `forceRecreate` | ❌ | `up -d --force-recreate` (default: `true`). Prevents an unchanged nginx from keeping stale upstream IPs (502). Set `false` if the compose has DB/Redis that must not be recreated. |
 | `composeWait` | ❌ | Use `up -d --wait` (default: `true`). Set `false` for projects with a migration/init container that runs and exits — `--wait` fails on such a container. |
@@ -524,6 +549,8 @@ Deploys a service to the target server.
 **Compose behaviour:** `docker compose down` is no longer run, because it caused unnecessary downtime and `up -d` already recreates only the containers whose config or image changed. Instead of a fixed `sleep`, `up -d --wait` waits until containers are healthy (or running, when no healthcheck is defined) and fails the step otherwise. After compose, `docker image prune -f` removes only images left dangling by the new deploy; images still bound to another tag are untouched. Copying the compose file and running it are tracked separately, so when several services share a host the file is copied by the first service while only the last one runs `up`.
 
 In addition: if `--wait` returns early with "unhealthy", the status is polled again until `composeWaitTimeout` expires (slow-starting services don't fail by mistake); compose logs are printed on failure too. For `./dir:/var/log/...` bind mounts in the compose file, the host directory is created and the non-root container user gets write access via `setfacl` (requires the `acl` package on the host). If an `extra_files` destination is too shallow for `rm -rf` (like `/app/<appName>`), the deploy is stopped. `.env` values are written in double quotes, so passwords containing `"`, `\` or `$` stay intact.
+
+Two checks run before `compose up`: (1) if the compose file uses a `${VAR}` that is missing from `.env`, the deploy is **stopped**, because compose silently turns it into an empty string. If it is meant to be empty, write `${VAR:-}`. (2) Any `<image>:<version>` compose needs that is missing on the host (not pulled because it did not change in this build) is pulled from Nexus.
 
 ```groovy
 deployService([
@@ -565,6 +592,7 @@ Deploys every service in `services.yml` to its target hosts. It replaces the han
 | `credentialsMap` | ❌ | Credentials written into `.env` (from `collectCredentials()`) |
 | `servicesFile` | ❌ | services.yml path (default: `SERVICES_FILE` env or `services.yml`) |
 | `pruneImages` / `forceRecreate` | ❌ | Passed through to `deployService` (if omitted, its default: `true`) |
+| `composeWaitTimeout` | ❌ | Passed through to `deployService` (seconds, default: `420`) |
 | `sshUser` / `sshPort` | ❌ | Fallbacks used when the service does not define its own |
 
 Target hosts are resolved in this order: `DEPLOY_TARGETS` env, the service's own `deploy_targets`, `GLOBAL_TARGETS` (set by the Initialize stage from `environments.<env>`), then `IP1`..`IP4`.
@@ -841,6 +869,7 @@ services:
 |-------|----------|-------------|
 | `name` | ✅ | Service name |
 | `path` | ✅ | Service directory (for git diff) |
+| `diff_paths` | ❌ | List of paths watched by git diff (default: `path`) |
 | `dockerfile` | ✅ | Dockerfile path |
 | `image_name` | ✅ | Docker image name |
 | `env_file` | ❌ | .env file path (copied from Git for the first service) |
@@ -942,6 +971,10 @@ sabitlemek için: `@Library('devops-jenkins-library@v2.0') _`
 | checkov/osv quality gate yalnızca bu build'in tag'ini değerlendiriyor | Eski bir tag'in kötü notu sonraki build'leri fail ettirmiyor | — |
 | Checkov/OSV taramasına `.env`, `node_modules`, `.git` vb. **gönderilmiyor** | Sırlar tarama sunucusunda kalmıyor, yükleme hızlanıyor | — |
 | Tüm `ssh`/`scp` çağrıları bağlantı çoğullama kullanıyor | Deploy başına ~100 SSH handshake yerine host başına tek oturum | `sshOptions([multiplex: false])` |
+| Diff Check baseline'ı artık imajın commit label'ı; eski Jenkinsfile'lardaki `checkDiff` çağrıları da otomatik geçer | Tag tekrar kullanıldığında eski imaj deploy edilmiyor; label'ı olmayan imajlar bir kez yeniden build edilir | `checkDiff(..., [labelBaseline: false])` |
+| Compose'da kullanılıp `.env`'de olmayan `${VAR}` deploy'u durduruyor | Boş şifre/port ile "başarılı" deploy olmuyor | `${VAR:-}` |
+| `composeWaitTimeout` varsayılanı 180 → 420 sn | Yavaş açılan servisler yanlışlıkla fail olmuyor | `composeWaitTimeout: 180` |
+| `PULL_EXISTING=1` iken Sonar analizi ve gate atlanıyor | Değişiklik yokken tekrar tarama yapılmıyor (Diff Check'ten sonra çağrılıyorsa) | — |
 
 **Güvenlik düzeltmesi:** `pullService`, `runTestsInContainer` ve `trivyScan` Nexus şifresini
 shell komut satırına gömüyordu; değer agent'ta (ve DockerScan sunucusunda) `ps aux` ile

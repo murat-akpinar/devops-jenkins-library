@@ -81,6 +81,7 @@ services:
 | `environments` | ✅ | Per-environment `deploy_targets` IP list, `ssh_user`, `ssh_port` |
 | `services[].name` | ✅ | Service name |
 | `services[].path` | ✅ | Service directory (for git diff) |
+| `services[].diff_paths` | ❌ | List of paths watched by git diff (default: `path`) |
 | `services[].dockerfile` | ✅ | Dockerfile path |
 | `services[].scan_path` | ❌ | Directory **or list of directories** covered by the Checkov/OSV scan (default: `path`) |
 | `services[].target` | ❌ | Stage to build in a multi-stage Dockerfile (`--target`) |
@@ -110,7 +111,7 @@ extra_files:
 - Automatically cleans up conflicting path types on the server (prevents Docker mount errors)
 - Copied **before** the `.env` file
 
-> `services[].path` can also be a list (e.g. `[backend/, shared/]`); the service is built if any of them changed. If a path is a git submodule, `checkDiff()` recognises it and detects changes even when the superproject's gitlink pointer was never bumped.
+> `services[].path` is the Docker build context and must be a single directory. If the service also depends on shared code, set `diff_paths: [backend/, shared/]`; the service is built if any of them changed. For services with `path: .`, omitting `diff_paths` rebuilds the service on every change in the repo. If a path is a git submodule, `checkDiff()` recognises it and detects changes even when the superproject's gitlink pointer was never bumped.
 
 ---
 
@@ -173,91 +174,17 @@ pipeline {
             }
         }
 
-        stage('SonarQube Analysis')    { steps { sonarQubeAnalysis(env.SONAR_SERVER) } }
+        // Stage bodies live in the library (vars/tagCheckStage, diffCheckStage, buildAndPushStage,
+        // runTestsStage), so logic changes roll out without touching any Jenkinsfile.
+        stage('Tag Check on Nexus') { steps { tagCheckStage() } }
+        stage('Diff Check')         { steps { diffCheckStage() } }
+
+        // Sonar runs AFTER Diff Check on purpose: with no changes (PULL_EXISTING=1) analysis and
+        // gate are skipped; the gate still precedes Build & Push, so it still blocks the build.
+        stage('SonarQube Analysis') { steps { sonarQubeAnalysis(env.SONAR_SERVER) } }
         stage('SonarQube Quality Gate') { steps { sonarQubeQualityGate() } }
 
-        stage('Tag Check on Nexus') {
-            steps {
-                script {
-                    boolean force = (params.FORCE_REBUILD?.toString() == 'true')
-                    boolean useExisting = (params.USE_EXISTING_IMAGE?.toString() == 'true')
-                    if (force) { echo "FORCE_REBUILD active, skipping tag check."; return }
-                    def servicesConfig = readYaml file: 'services.yml'
-                    def tagExistsMap = [:]
-                    servicesConfig.services.each { svc ->
-                        def key = normalizeKey(svc.name)
-                        def imageName = resolveImageName(svc.name, svc.image_name)
-                        def exists = checkTagOnNexus(imageName, env.VERSION, env.NEXUS_URL, env.REGISTRY_PATH, env.NEXUS_CREDENTIAL_ID ?: '')
-                        tagExistsMap[key] = exists ? '1' : '0'
-                        echo "Tag check [${svc.name}]: ${exists ? 'EXISTS' : 'MISSING'}"
-                    }
-                    tagExistsMap.each { key, value -> setTagExists(key, value) }
-                    if (useExisting) {
-                        def allTagsExist = tagExistsMap.every { it.value == '1' }
-                        if (!allTagsExist) { error "USE_EXISTING_IMAGE=true but some tags were not found." }
-                    }
-                }
-            }
-        }
-
-        stage('Diff Check') {
-            steps {
-                script {
-                    boolean force = (params.FORCE_REBUILD?.toString() == 'true')
-                    boolean useExisting = (params.USE_EXISTING_IMAGE?.toString() == 'true')
-                    env.PULL_EXISTING = '0'
-                    def servicesConfig = readYaml file: 'services.yml'
-                    def prev = env.GIT_PREVIOUS_SUCCESSFUL_COMMIT
-                    def curr = env.GIT_COMMIT
-                    def prevOk = prev?.trim() && (sh(script: "git cat-file -e ${prev}^{commit}", returnStatus: true) == 0)
-                    def currOk = curr?.trim() && (sh(script: "git cat-file -e ${curr}^{commit}", returnStatus: true) == 0)
-                    def hasBaseline = prevOk && currOk
-                    if (useExisting) {
-                        servicesConfig.services.each { svc -> setDoFlag(normalizeKey(svc.name), '0') }
-                        env.PULL_EXISTING = '1'
-                    } else {
-                        servicesConfig.services.each { svc ->
-                            def key = normalizeKey(svc.name)
-                            def exists = tagExists(key)
-                            if (force || !exists || !hasBaseline) {
-                                setDoFlag(key, '1')
-                            } else {
-                                def changed = checkDiff(svc.path, prev, curr)
-                                setDoFlag(key, (changed == 1) ? '1' : '0')
-                            }
-                            echo "  - ${svc.name}: ${doFlag(key) == '1' ? 'Will build' : 'Will skip'}"
-                        }
-                    }
-                }
-            }
-        }
-
-        stage('Build & Push Services') {
-            steps {
-                script {
-                    def servicesConfig = readYaml file: 'services.yml'
-                    servicesConfig.services.each { svc ->
-                        def key = normalizeKey(svc.name)
-                        def imageName = resolveImageName(svc.name, svc.image_name)
-                        if (doFlag(key) == '1') {
-                            buildAndPushService([
-                                serviceName      : imageName,
-                                version          : env.VERSION,
-                                servicePath      : svc.path,
-                                dockerfile       : svc.dockerfile ?: 'Dockerfile',
-                                nexusUrl         : env.NEXUS_URL,
-                                nexusRegistryUrl : env.NEXUS_REGISTRY_URL,
-                                registryPath     : env.REGISTRY_PATH,
-                                jenkinsRegistry  : env.HARBOR_REGISTRY,
-                                envFile          : svc.env_file
-                            ])
-                        } else {
-                            echo "[${svc.name}]: no changes — skipping build & push."
-                        }
-                    }
-                }
-            }
-        }
+        stage('Build & Push Services') { steps { buildAndPushStage() } }
 
         stage('DockerScan Scan')         { steps { trivyScan(env.VERSION) } }
         stage('DockerScan Quality Gate') { steps { trivyQualityGate(env.APP, 'C') } }
@@ -267,31 +194,7 @@ pipeline {
         // images the Deploy stage had not pulled yet, so it is no longer used.
         stage('Docker Cleanup') { steps { dockerCleanup() } }
 
-        stage('Run Tests') {
-            steps {
-                script {
-                    def servicesConfig = readYaml file: 'services.yml'
-                    def targetList = resolveTargets(null)
-                    def testTarget = targetList ? targetList[0] : null
-                    servicesConfig.services.each { svc ->
-                        def key = normalizeKey(svc.name)
-                        if (doFlag(key) == '1' && svc.test_command && testTarget) {
-                            runTestsInContainer([
-                                serviceName      : resolveImageName(svc.name, svc.image_name),
-                                version          : env.VERSION,
-                                nexusUrl         : env.NEXUS_URL,
-                                nexusRegistryUrl : env.NEXUS_REGISTRY_URL,
-                                registryPath     : env.REGISTRY_PATH,
-                                deployIp         : testTarget,
-                                testCommand      : svc.test_command
-                            ])
-                        } else {
-                            echo "[${svc.name}]: skipping tests."
-                        }
-                    }
-                }
-            }
-        }
+        stage('Run Tests') { steps { runTestsStage() } }
 
         // deployAllServices(): pre-pulls the images, deploys only the services that changed and
         // runs `docker compose up` exactly once per host. This single call replaces the
@@ -333,25 +236,6 @@ pipeline {
             cleanWs(deleteDirs: true, disableDeferredWipeout: true, notFailBuild: true)
         }
     }
-}
-
-// Helper functions — add to the end of your Jenkinsfile
-def normalizeKey(String name) { name?.trim()?.toUpperCase() }
-def resolveImageName(String name, String imageName) { imageName ?: name }
-def setTagExists(String key, String value) { env."TAG_EXISTS_${key}" = value }
-def tagExists(String key) { env."TAG_EXISTS_${key}" == '1' }
-def setDoFlag(String key, String value) { env."DO_${key}" = value }
-def doFlag(String key) { env."DO_${key}" ?: '0' }
-
-// Priority: DEPLOY_TARGETS env var → services.yml environments → empty list
-def resolveTargets(svc) {
-    if (env.DEPLOY_TARGETS?.trim()) {
-        return env.DEPLOY_TARGETS.split(',').collect { it.trim() }.findAll { it }
-    }
-    if (env.GLOBAL_TARGETS?.trim()) {
-        return env.GLOBAL_TARGETS.split(',').collect { it.trim() }.findAll { it }
-    }
-    return []
 }
 ```
 
@@ -581,12 +465,12 @@ def call() {
 
 ## Important Notes
 
-1. **Helper Functions:** Don't forget to add the helper functions at the end of your Jenkinsfile
+1. **Helper Functions:** No longer needed; the stage bodies live in the library (`tagCheckStage`, `diffCheckStage`, `buildAndPushStage`, `runTestsStage`)
 2. **services.yml:** The `app_name` and `environments` fields are required
 3. **SonarQube:** Each project must have a `sonar-project.properties` file
 4. **SSH Access:** SSH access to the deploy server must be configured (`01-cicd-preparation.md`)
 5. **deployAllServices:** Does pull + deploy + the one-time `compose up` in a single call; prefer it over calling `pullService`/`deployService` service by service
-6. **Deploy downtime:** `docker compose down` is not run; `up -d --wait` waits until the containers are healthy (default timeout 180s, change it with `composeWaitTimeout`)
+6. **Deploy downtime:** `docker compose down` is not run; `up -d --wait` waits until the containers are healthy (default timeout 420s, change it with `composeWaitTimeout`)
 7. **dockerCleanup:** Use it instead of `docker system prune -af` - it leaves tagged images alone and only removes dangling images, the build cache, and older tags of the images listed in `services.yml`
 
 ---

@@ -130,21 +130,20 @@ services:
 
 ### Q6: Can I use different .env files for multiple services?
 
-**Answer:** Technically possible, but **not recommended**. A single central `.env` file is used for all services on the server.
+**Answer:** Possible and it works, but **not recommended**. There is a single central `.env` on the server; each service's `env_file` is **merged on top of it** in turn.
 
 **Example:**
 ```yaml
 services:
   - name: backend
-    env_file: backend/.env  # Used for the first service
+    env_file: backend/.env   # written as /app/${APP}/.env
   - name: frontend
-    env_file: frontend/.env  # Ignored even if specified
+    env_file: frontend/.env  # merged into the same file, OVERRIDES clashing keys
 ```
 
 **How it works:**
-- When backend is deployed, `backend/.env` is copied from Git and written as `/app/${APP}/.env`
-- When frontend is deployed, the existing `.env` on the server is read and only `VERSION` is updated
-- The frontend's `env_file` is ignored (backend's `.env` is preserved)
+- For each service the existing `.env` on the server is the **base** and the service's `env_file` is merged on top; keys written by earlier services are preserved
+- **If the same key is in both files, the value of the last deployed service wins**; a service without `env_file` uses the existing `.env` as is
 
 **Recommendation:** Using a single central `.env` file is simpler and easier to manage.
 
