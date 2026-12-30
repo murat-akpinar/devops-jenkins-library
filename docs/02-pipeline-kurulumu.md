@@ -32,8 +32,6 @@ parameters {
 
 ```groovy
 environment {
-    VERSION = "${params.VERSION_TAG ?: 'test-v1.0'}"
-
     // Credentials — otomatik olarak .env dosyasına yazılır
     PSQL_HOST = credentials('psql_myproject_host')
     PSQL_PASS = credentials('psql_myproject_pass')

@@ -24,9 +24,6 @@ Common questions and answers about using the Jenkins Shared Library.
 
 ```groovy
 environment {
-    VERSION = "${params.VERSION_TAG ?: 'test-v1.0'}"
-    APP = 'my-app'
-
     // Secret text credentials (masked in logs)
     PSQL_HOST = credentials('psql_host')
     PSQL_PASS = credentials('psql_pass')
@@ -453,15 +450,13 @@ Docker Compose reads this file automatically (since it's in the same directory).
 ### Q21: VERSION is not appearing in the .env file
 
 **Check:**
-1. Is `VERSION` defined in the `environment` block?
+1. Is `initializeStage()` called in the first stage? (it sets `env.VERSION` from the `VERSION_TAG` parameter)
 2. Is the `version` parameter passed in the `deployService()` call?
 3. Was the `.env` file created in the logs?
 
 **Solution:**
 ```groovy
-environment {
-    VERSION = "${params.VERSION_TAG ?: 'test-v1.0'}"
-}
+stage('Initialize') { steps { initializeStage() } }
 ```
 
 ---

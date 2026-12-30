@@ -66,6 +66,7 @@ devops-jenkins-library/
 │   ├── imageLabelOnNexus.groovy       # Nexus'taki imajın label değerini okur
 │   ├── servicePathRevision.groovy     # Servis path'inin commit'i (submodule farkında)
 │   ├── buildLabel.groovy              # Build History'de "#42 prod-v1.2" etiketi
+│   ├── initializeStage.groovy         # Hazır stage gövdesi: Initialize
 │   ├── tagCheckStage.groovy           # Hazır stage gövdesi: Tag Check
 │   ├── diffCheckStage.groovy          # Hazır stage gövdesi: Diff Check
 │   ├── buildAndPushStage.groovy       # Hazır stage gövdesi: Build & Push
@@ -160,30 +161,8 @@ pipeline {
         string(name: 'VERSION_TAG', defaultValue: 'test-v1.0', description: 'Deploy edilecek imaj tag')
     }
 
-    environment {
-        VERSION = "${params.VERSION_TAG ?: 'test-v1.0'}"
-    }
-
     stages {
-        stage('Initialize') {
-            steps {
-                script {
-                    def CFG = globalConfig()
-                    env.NEXUS_URL           = CFG.NEXUS_URL
-                    env.NEXUS_REGISTRY_URL  = CFG.NEXUS_REGISTRY_URL ?: CFG.NEXUS_URL
-                    env.REGISTRY_PATH       = CFG.REGISTRY_PATH
-                    env.SONAR_SERVER        = CFG.SONAR_SERVER
-                    env.NEXUS_CREDENTIAL_ID = CFG.NEXUS_CREDENTIAL_ID ?: 'Nexus_Credentials'
-
-                    def servicesConfig = readYaml file: 'services.yml'
-                    env.APP            = servicesConfig.app_name
-                    def envConfig = servicesConfig.environments?."${params.ENVIRONMENT}"
-                    env.GLOBAL_TARGETS = envConfig?.deploy_targets
-                        ? envConfig.deploy_targets.collect { it.toString().trim() }.join(',')
-                        : ''
-                }
-            }
-        }
+        stage('Initialize') { steps { initializeStage() } }
         // Diğer stage'ler...
     }
 }
@@ -306,9 +285,10 @@ sonarQubeQualityGate()
 
 ### Hazır stage gövdeleri
 
-`tagCheckStage()`, `diffCheckStage()`, `buildAndPushStage()` ve `runTestsStage()`, her Jenkinsfile'a kopyalanan stage gövdelerinin yerini alır. Yapılandırmayı `services.yml`'den ve Initialize'da set edilen env değişkenlerinden okurlar; Jenkinsfile'da helper fonksiyon gerekmez. Bu sırayla çağrılmalıdır:
+`initializeStage()`, `tagCheckStage()`, `diffCheckStage()`, `buildAndPushStage()` ve `runTestsStage()`, her Jenkinsfile'a kopyalanan stage gövdelerinin yerini alır. Yapılandırmayı `services.yml`'den ve `initializeStage`'in yazdığı env değişkenlerinden okurlar; Jenkinsfile'da helper fonksiyon gerekmez. Bu sırayla çağrılmalıdır:
 
 ```groovy
+stage('Initialize')             { steps { initializeStage() } }    // VERSION, APP, GLOBAL_TARGETS, NEXUS_*...
 stage('Tag Check on Nexus')     { steps { tagCheckStage() } }      // TAG_EXISTS_<SERVIS>
 stage('Diff Check')             { steps { diffCheckStage() } }     // DO_<SERVIS>, PULL_EXISTING
 stage('SonarQube Analysis')     { steps { sonarQubeAnalysis(env.SONAR_SERVER) } }
@@ -317,6 +297,7 @@ stage('Build & Push Services')  { steps { buildAndPushStage() } }
 stage('Run Tests')              { steps { runTestsStage() } }
 ```
 
+- `initializeStage`; `VERSION_TAG` ve `ENVIRONMENT` parametrelerini, `globalConfig()`'i ve `services.yml`'i okur. Yazdığı env değişkenlerinin tam listesi `vars/initializeStage.groovy` dosyasının başındadır. `VERSION`'ı Jenkinsfile'ın `environment {}` bloğunda tanımlamayın: orada tanımlanan değer ezilemez.
 - Hiçbir servis değişmediyse `PULL_EXISTING=1` olur: Sonar ve build atlanır, mevcut imajlar yine deploy edilir. Sonar'ın atlanabilmesi için Diff Check'ten **sonra** çağrılması gerekir.
 - `runTestsStage`, `PULL_EXISTING=1` iken de testleri çalıştırır; testi düşen bir imaj, build tekrarlanınca test edilmeden deploy edilemez.
 - Hepsi opsiyonel `servicesFile` alır (varsayılan: `SERVICES_FILE` env ya da `services.yml`).

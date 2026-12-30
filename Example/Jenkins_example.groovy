@@ -10,57 +10,12 @@ pipeline {
         string(name: 'VERSION_TAG', defaultValue: 'test-v1.0', description: 'Deploy edilecek imaj tag (örn: test-v1.0)')
     }
 
-    // VERSION bilerek environment{} içinde TANIMLANMIYOR: orada tanımlanan değer pipeline içinden
-    // env.VERSION = ... ile ezilemiyor. Sürüm aşağıda, Initialize aşamasında set ediliyor.
-
     options { timeout(time: 19999, unit: 'SECONDS') }
 
     stages {
-        stage('Initialize') {
-            steps {
-                script {
-                    env.VERSION = (params.VERSION_TAG ?: '').trim() ?: 'test-v1.0'
-                    // Build History'de "#42 test-v1.0" görünsün. error() kontrollerinden ÖNCE çağrılmalı.
-                    buildLabel()
-                    def CFG = globalConfig()
-                    env.NEXUS_URL            = CFG.NEXUS_URL
-                    env.NEXUS_REGISTRY_URL   = CFG.NEXUS_REGISTRY_URL ?: CFG.NEXUS_URL
-                    env.REGISTRY_PATH        = CFG.REGISTRY_PATH
-                    env.SONAR_SERVER         = CFG.SONAR_SERVER
-                    env.NEXUS_CREDENTIAL_ID  = CFG.NEXUS_CREDENTIAL_ID  ?: 'Nexus_Credentials'
-                    env.HARBOR_CREDENTIAL_ID = CFG.HARBOR_CREDENTIAL_ID ?: ''
-                    // Harbor registry adresini parçalardan hesapla: HOST/PROJECT
-                    def harborHost = CFG.HARBOR_URL?.trim() ? CFG.HARBOR_URL.replaceAll('^https?://', '') : ''
-                    def harborPath = CFG.HARBOR_REGISTRY_PATH?.trim() ?: ''
-                    env.HARBOR_REGISTRY = (harborHost && harborPath) ? "${harborHost}/${harborPath}" : ''
-                    if (!fileExists('services.yml')) {
-                        error "❌ services.yml dosyası bulunamadı!"
-                    }
-                    def servicesConfig = readYaml file: 'services.yml'
-                    env.APP            = servicesConfig.app_name ?: error("❌ services.yml içinde 'app_name' tanımlı değil!")
-                    def envConfig = servicesConfig.environments?."${params.ENVIRONMENT}"
-                    if (!envConfig) error "❌ '${params.ENVIRONMENT}' ortamı services.yml içinde tanımlı değil!"
-                    env.GLOBAL_TARGETS = envConfig.deploy_targets
-                        ? envConfig.deploy_targets.collect { it.toString().trim() }.join(',')
-                        : ''
-                    // SSH kullanıcısı ve portu services.yml'de environments.<ortam> altında
-                    // tanımlanır. Burada VARSAYILAN TUTULMAZ: aynı varsayılanın hem burada hem
-                    // kütüphanede yaşaması, birini değiştirince diğerinin sessizce geride
-                    // kalması demek. Tanımlı değilse boş bırakılır ve kütüphanenin kendi
-                    // varsayılanı devreye girer.
-                    env.GLOBAL_SSH_PORT = envConfig.ssh_port?.toString() ?: ''
-                    env.GLOBAL_SSH_USER = envConfig.ssh_user?.toString() ?: ''
-                    echo "ℹ️ Kullanılacak VERSION: ${env.VERSION}"
-                    echo "ℹ️ Ortam: ${params.ENVIRONMENT}"
-                    echo "ℹ️ APP: ${env.APP}"
-                    echo "ℹ️ Deploy hedefleri: ${env.GLOBAL_TARGETS}"
-                    echo "✅ services.yml dosyası okundu"
-                }
-            }
-        }
-
-        // Stage gövdeleri kütüphanede (vars/tagCheckStage, diffCheckStage, buildAndPushStage,
-        // runTestsStage): biçim/mantık değişikliği Jenkinsfile'lara dokunmadan dağılır.
+        // Stage gövdeleri kütüphanede (vars/*Stage.groovy): mantık değişikliği Jenkinsfile'lara
+        // dokunmadan dağılır. initializeStage, VERSION / APP / GLOBAL_TARGETS gibi env'leri yazar.
+        stage('Initialize') { steps { initializeStage() } }
         stage('Tag Check on Nexus') { steps { tagCheckStage() } }
         stage('Diff Check')         { steps { diffCheckStage() } }
 

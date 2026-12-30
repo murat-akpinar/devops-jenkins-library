@@ -66,6 +66,7 @@ devops-jenkins-library/
 │   ├── imageLabelOnNexus.groovy       # Reads a label value of an image on Nexus
 │   ├── servicePathRevision.groovy     # Commit of a service path (submodule-aware)
 │   ├── buildLabel.groovy              # "#42 prod-v1.2" label in Build History
+│   ├── initializeStage.groovy         # Ready-made stage body: Initialize
 │   ├── tagCheckStage.groovy           # Ready-made stage body: Tag Check
 │   ├── diffCheckStage.groovy          # Ready-made stage body: Diff Check
 │   ├── buildAndPushStage.groovy       # Ready-made stage body: Build & Push
@@ -160,30 +161,8 @@ pipeline {
         string(name: 'VERSION_TAG', defaultValue: 'test-v1.0', description: 'Image tag to deploy')
     }
 
-    environment {
-        VERSION = "${params.VERSION_TAG ?: 'test-v1.0'}"
-    }
-
     stages {
-        stage('Initialize') {
-            steps {
-                script {
-                    def CFG = globalConfig()
-                    env.NEXUS_URL           = CFG.NEXUS_URL
-                    env.NEXUS_REGISTRY_URL  = CFG.NEXUS_REGISTRY_URL ?: CFG.NEXUS_URL
-                    env.REGISTRY_PATH       = CFG.REGISTRY_PATH
-                    env.SONAR_SERVER        = CFG.SONAR_SERVER
-                    env.NEXUS_CREDENTIAL_ID = CFG.NEXUS_CREDENTIAL_ID ?: 'Nexus_Credentials'
-
-                    def servicesConfig = readYaml file: 'services.yml'
-                    env.APP             = servicesConfig.app_name
-                    def envConfig = servicesConfig.environments?."${params.ENVIRONMENT}"
-                    env.GLOBAL_TARGETS = envConfig?.deploy_targets
-                        ? envConfig.deploy_targets.collect { it.toString().trim() }.join(',')
-                        : ''
-                }
-            }
-        }
+        stage('Initialize') { steps { initializeStage() } }
         // Other stages...
     }
 }
@@ -306,9 +285,10 @@ sonarQubeQualityGate()
 
 ### Ready-made stage bodies
 
-`tagCheckStage()`, `diffCheckStage()`, `buildAndPushStage()` and `runTestsStage()` replace the stage bodies that used to be copied into every Jenkinsfile. They read their configuration from `services.yml` and the env variables set in Initialize; no helper functions are needed in the Jenkinsfile. Call them in this order:
+`initializeStage()`, `tagCheckStage()`, `diffCheckStage()`, `buildAndPushStage()` and `runTestsStage()` replace the stage bodies that used to be copied into every Jenkinsfile. They read their configuration from `services.yml` and the env variables set by `initializeStage`; no helper functions are needed in the Jenkinsfile. Call them in this order:
 
 ```groovy
+stage('Initialize')             { steps { initializeStage() } }    // VERSION, APP, GLOBAL_TARGETS, NEXUS_*...
 stage('Tag Check on Nexus')     { steps { tagCheckStage() } }      // TAG_EXISTS_<SERVICE>
 stage('Diff Check')             { steps { diffCheckStage() } }     // DO_<SERVICE>, PULL_EXISTING
 stage('SonarQube Analysis')     { steps { sonarQubeAnalysis(env.SONAR_SERVER) } }
@@ -317,6 +297,7 @@ stage('Build & Push Services')  { steps { buildAndPushStage() } }
 stage('Run Tests')              { steps { runTestsStage() } }
 ```
 
+- `initializeStage` reads the `VERSION_TAG` and `ENVIRONMENT` parameters, `globalConfig()` and `services.yml`; the full list of env variables it sets is at the top of `vars/initializeStage.groovy`. Do not define `VERSION` in the Jenkinsfile's `environment {}` block: a value defined there cannot be overridden.
 - When no service changed, `PULL_EXISTING=1` is set: Sonar and the build are skipped, the existing images are still deployed. Sonar can only be skipped if it is called **after** Diff Check.
 - `runTestsStage` also runs the tests when `PULL_EXISTING=1`, so an image that failed its tests cannot be deployed untested by re-running the build.
 - All of them accept an optional `servicesFile` (default: `SERVICES_FILE` env or `services.yml`).
