@@ -132,47 +132,18 @@ pipeline {
         string(name: 'VERSION_TAG', defaultValue: 'test-v1.0', description: 'Deploy edilecek imaj tag')
     }
 
-    environment {
-        VERSION = "${params.VERSION_TAG ?: 'test-v1.0'}"
-        // Credentials (otomatik .env dosyasına yazılır)
-        // PSQL_HOST = credentials('psql_myproject_host')
-        // PSQL_PASS = credentials('psql_myproject_pass')
-    }
+    // Credential'lar otomatik olarak .env dosyasına yazılır:
+    // environment {
+    //     PSQL_HOST = credentials('psql_myproject_host')
+    //     PSQL_PASS = credentials('psql_myproject_pass')
+    // }
 
     options { timeout(time: 19999, unit: 'SECONDS') }
 
     stages {
-        stage('Initialize') {
-            steps {
-                script {
-                    def CFG = globalConfig()
-                    env.NEXUS_URL            = CFG.NEXUS_URL
-                    env.NEXUS_REGISTRY_URL   = CFG.NEXUS_REGISTRY_URL ?: CFG.NEXUS_URL
-                    env.REGISTRY_PATH        = CFG.REGISTRY_PATH
-                    env.SONAR_SERVER         = CFG.SONAR_SERVER
-                    env.NEXUS_CREDENTIAL_ID  = CFG.NEXUS_CREDENTIAL_ID ?: 'Nexus_Credentials'
-                    env.HARBOR_CREDENTIAL_ID = CFG.HARBOR_CREDENTIAL_ID ?: ''
-                    def harborHost = CFG.HARBOR_URL?.trim() ? CFG.HARBOR_URL.replaceAll('^https?://', '') : ''
-                    def harborPath = CFG.HARBOR_REGISTRY_PATH?.trim() ?: ''
-                    env.HARBOR_REGISTRY = (harborHost && harborPath) ? "${harborHost}/${harborPath}" : ''
-
-                    if (!fileExists('services.yml')) {
-                        error "❌ services.yml dosyası bulunamadı!"
-                    }
-                    def servicesConfig = readYaml file: 'services.yml'
-                    env.APP             = servicesConfig.app_name ?: error("❌ services.yml içinde 'app_name' tanımlı değil!")
-                    def envConfig = servicesConfig.environments?."${params.ENVIRONMENT}"
-                    if (!envConfig) error "❌ '${params.ENVIRONMENT}' ortamı services.yml içinde tanımlı değil!"
-                    env.GLOBAL_TARGETS = envConfig.deploy_targets
-                        ? envConfig.deploy_targets.collect { it.toString().trim() }.join(',')
-                        : ''
-                    echo "ℹ️ VERSION: ${env.VERSION} | Ortam: ${params.ENVIRONMENT} | APP: ${env.APP}"
-                }
-            }
-        }
-
-        // Stage gövdeleri kütüphanede (vars/tagCheckStage, diffCheckStage, buildAndPushStage,
-        // runTestsStage): biçim/mantık değişikliği Jenkinsfile'lara dokunmadan dağılır.
+        // Stage gövdeleri kütüphanede (vars/*Stage.groovy): mantık değişikliği Jenkinsfile'lara
+        // dokunmadan dağılır. initializeStage, VERSION / APP / GLOBAL_TARGETS gibi env'leri yazar.
+        stage('Initialize') { steps { initializeStage() } }
         stage('Tag Check on Nexus') { steps { tagCheckStage() } }
         stage('Diff Check')         { steps { diffCheckStage() } }
 
@@ -385,8 +356,6 @@ Jenkins'te tanımlı credentials'ları `environment` bloğunda kullanın:
 
 ```groovy
 environment {
-    VERSION = "${params.VERSION_TAG ?: 'test-v1.0'}"
-
     // Credentials — otomatik olarak .env dosyasına yazılır
     PSQL_HOST = credentials('psql_myproject_host')
     PSQL_PASS = credentials('psql_myproject_pass')
@@ -444,7 +413,7 @@ def call() {
 
 ## Önemli Notlar
 
-1. **Helper Fonksiyonlar:** Artık gerekmiyor; stage gövdeleri kütüphanede (`tagCheckStage`, `diffCheckStage`, `buildAndPushStage`, `runTestsStage`)
+1. **Helper Fonksiyonlar:** Artık gerekmiyor; stage gövdeleri kütüphanede (`initializeStage`, `tagCheckStage`, `diffCheckStage`, `buildAndPushStage`, `runTestsStage`)
 2. **services.yml:** `app_name` ve `environments` alanları zorunludur
 3. **SonarQube:** Her projede `sonar-project.properties` dosyası olmalıdır
 4. **SSH Erişimi:** Deploy sunucusuna SSH erişimi kurulu olmalıdır (`01-cicd-hazirliklari.md`)
