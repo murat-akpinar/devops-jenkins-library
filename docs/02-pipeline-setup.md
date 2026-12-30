@@ -55,7 +55,6 @@ environment {
 
 ```yaml
 app_name: my-project                   # Application name — deploy path: /app/my-project/
-recipients: 'Team_1, Team_2'           # Email recipients
 
 environments:                          # Deploy targets per environment
   test:

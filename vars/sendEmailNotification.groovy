@@ -7,10 +7,12 @@ def resolveRecipients(String input) {
     }.join(', ')
 }
 
-def call(Map config) {
-    def status = config.status // 'success' veya 'failure'
-    def appName = config.appName
-    def recipientEmail = resolveRecipients(config.recipientEmail)
+// Parametresiz çağrılabilir: post { always { sendEmailNotification() } }
+def call(Map config = [:]) {
+    // 'success' / 'failure' / 'aborted'; verilmezse build sonucundan alınır
+    def status = config.status ?: currentBuild.currentResult.toLowerCase()
+    def appName = config.appName ?: env.APP
+    def recipientEmail = resolveRecipients(config.recipientEmail ?: env.RECIPIENT_EMAIL)
     def fromEmail = config.fromEmail ?: 'devops@your-company.com'
     
     // Pipeline ismini al (Jenkins'te oluşturulan job ismi)

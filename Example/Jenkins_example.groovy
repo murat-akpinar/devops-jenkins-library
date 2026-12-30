@@ -38,7 +38,6 @@ pipeline {
                     }
                     def servicesConfig = readYaml file: 'services.yml'
                     env.APP            = servicesConfig.app_name ?: error("❌ services.yml içinde 'app_name' tanımlı değil!")
-                    env.RECIPIENT_EMAIL = servicesConfig.recipients ?: ''
                     def envConfig = servicesConfig.environments?."${params.ENVIRONMENT}"
                     if (!envConfig) error "❌ '${params.ENVIRONMENT}' ortamı services.yml içinde tanımlı değil!"
                     env.GLOBAL_TARGETS = envConfig.deploy_targets
@@ -108,38 +107,8 @@ pipeline {
     }
 
     post {
-        success {
-            script {
-                sendEmailNotification([
-                    status        : 'success',
-                    appName       : env.APP,
-                    recipientEmail: env.RECIPIENT_EMAIL,
-                    nexusUrl      : env.NEXUS_URL
-                ])
-            }
-        }
-        failure {
-            script {
-                sendEmailNotification([
-                    status        : 'failure',
-                    appName       : env.APP,
-                    recipientEmail: env.RECIPIENT_EMAIL,
-                    nexusUrl      : env.NEXUS_URL
-                ])
-            }
-        }
-        aborted {
-            script {
-                sendEmailNotification([
-                    status        : 'aborted',
-                    appName       : env.APP,
-                    recipientEmail: env.RECIPIENT_EMAIL,
-                    nexusUrl      : env.NEXUS_URL
-                ])
-            }
-        }
-        always {
-            cleanWs(deleteDirs: true, disableDeferredWipeout: true, notFailBuild: true)
-        }
+        // E-posta alıcıları: adres ya da vars/emailTeams.groovy'deki takım adı, virgülle birden fazla
+        always  { sendEmailNotification(recipientEmail: 'Takim_1, Takim_2') }
+        cleanup { cleanWs(deleteDirs: true, disableDeferredWipeout: true, notFailBuild: true) }
     }
 }
