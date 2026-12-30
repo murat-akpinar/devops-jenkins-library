@@ -597,8 +597,10 @@ def call(Map config) {
         def tempEnvFile = envFile ?: '.env.temp'
         writeFile file: tempEnvFile, text: envFileContent
         
-        // Sunucuya kopyala
+        // Sunucuya kopyala. İzin kopyadan ÖNCE verilir: scp var olan dosyanın iznini koruyor,
+        // sonradan chmod'da şifreler kısa süre 644 (herkese okunur) kalırdı.
         sh """
+            ssh ${SSH_P} ${sshUser}@${deployIp} "touch /app/${appName}/.env && chmod 600 /app/${appName}/.env"
             scp -P ${sshPort} ${SSH_OPTS} ${tempEnvFile} ${sshUser}@${deployIp}:/app/${appName}/.env
         """
         

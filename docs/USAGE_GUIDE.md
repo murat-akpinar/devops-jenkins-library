@@ -400,10 +400,10 @@ def call() {
         DOCKERSCAN_SCRIPT_PATH       : '/app/DockerScan/trigger-nexus.sh',  // DockerScan: https://github.com/murat-akpinar/DockerScan
         DOCKERSCAN_BACKEND_PORT      : '3018',
         CHECKOV_ENABLED     : true,
-        CHECKOV_SOFT_FAIL   : true,
+        CHECKOV_SOFT_FAIL   : false,
         CHECKOV_SCRIPT_PATH : '/app/DockScan/trigger-checkov.sh',
         OSV_ENABLED         : true,
-        OSV_SOFT_FAIL       : true,
+        OSV_SOFT_FAIL       : false,
         OSV_SCRIPT_PATH     : '/app/DockScan/trigger-osv.sh',
     ]
 }

@@ -40,7 +40,7 @@ def call(String projectName, String grade = 'C') {
         // Notu okumadan önce dashboard index'i yeniletilir: tarama biter bitmez sorgulanınca aynı
         // tag'in ESKİ taramasının notu dönebiliyor. Reload başarısızsa eski index'ten okunur.
         responseText = sh(
-            script: "ssh -o StrictHostKeyChecking=no ${sshUser}@${dockerScanHost} \"curl -sf -m 60 -X POST 'http://localhost:${dashboardPort}/api/reload' -o /dev/null || true; curl -sf 'http://localhost:${dashboardPort}/api/grades?project=${projectName}'\" || true",
+            script: "ssh -o StrictHostKeyChecking=accept-new ${sshUser}@${dockerScanHost} \"curl -sf -m 60 -X POST 'http://localhost:${dashboardPort}/api/reload' -o /dev/null || true; curl -sf 'http://localhost:${dashboardPort}/api/grades?project=${projectName}'\" || true",
             returnStdout: true
         ).trim()
         if (responseText) {

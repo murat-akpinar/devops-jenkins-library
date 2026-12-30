@@ -34,7 +34,7 @@ def call(String projectName, String grade = 'C') {
         // hazir olsa bile her gate koşulsuz olarak retryDelay kadar bekliyordu.
         if (attempt > 1) { sleep(retryDelay) }
         responseText = sh(
-            script: "ssh -o StrictHostKeyChecking=no ${sshUser}@${dockerScanHost} \"curl -sf 'http://localhost:${dashboardPort}/api/osv?project=${projectName}'\" || true",
+            script: "ssh -o StrictHostKeyChecking=accept-new ${sshUser}@${dockerScanHost} \"curl -sf 'http://localhost:${dashboardPort}/api/osv?project=${projectName}'\" || true",
             returnStdout: true
         ).trim()
         if (responseText && responseText != '[]') {
@@ -115,7 +115,15 @@ def call(String projectName, String grade = 'C') {
      🎯 Eşik Notu  : ${grade}"""
 
     def elapsed = ((System.currentTimeMillis() - t0) / 1000).toInteger()
-    if (gradeOrder[worstGrade] <= gradeOrder[grade]) {
+    if (gradeOrder[worstGrade] <= gradeOrder[grade] && env.OSV_SCAN_FAILED == '1') {
+        // Yalnızca OSV_SOFT_FAIL=true iken buraya gelinir; false'ta build tarama adımında durur.
+        echo """
+╔${bar}╗
+║  ⚠️  OSV Quality Gate DOĞRULANMADI  (${elapsed}s)
+╚${bar}╝
+  🟡 Bu build'in taraması çalışmadı; ${worstGrade} notu ESKİ bir kayda ait olabilir.
+  ℹ️ OSV_SOFT_FAIL=true olduğu için build devam ediyor."""
+    } else if (gradeOrder[worstGrade] <= gradeOrder[grade]) {
         echo """
 ╔${bar}╗
 ║  ✅  OSV Quality Gate Geçti  (${elapsed}s)

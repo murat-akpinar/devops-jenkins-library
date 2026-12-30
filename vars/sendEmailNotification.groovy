@@ -28,15 +28,12 @@ def call(Map config = [:]) {
         pipelineName = appName
     }
     
-    // Pipeline isminden ortam bilgisini çıkar
-    // Öncelik sırası: preprod önce kontrol edilmeli, aksi halde 'prod' içerdiği için PROD algılanır
-    def environment = 'TEST'  // varsayılan
-    if (pipelineName.toLowerCase().contains('preprod')) {
-        environment = 'PREPROD'
-    } else if (pipelineName.toLowerCase().contains('prod')) {
-        environment = 'PROD'
-    } else if (pipelineName.toLowerCase().contains('test')) {
-        environment = 'TEST'
+    // Ortam: seçilen ENVIRONMENT parametresi. Parametresi olmayan job'larda pipeline adından
+    // tahmin edilir ('preprod' önce: 'prod' içerdiği için PROD algılanırdı).
+    def environment = params.ENVIRONMENT?.toString()?.trim()?.toUpperCase()
+    if (!environment) {
+        def ad = pipelineName.toLowerCase()
+        environment = ad.contains('preprod') ? 'PREPROD' : (ad.contains('prod') ? 'PROD' : 'TEST')
     }
 
     // Pipeline isminden proje adını çıkar (sonunda ortam bilgisi varsa temizle)
@@ -66,6 +63,9 @@ def call(Map config = [:]) {
     def statusLabel  = isSuccess ? 'BAŞARILI' : (isAborted ? 'İPTAL' : 'BAŞARISIZ')
     def buildNumber  = env?.BUILD_NUMBER  ?: '-'
     def buildUrl     = env?.BUILD_URL     ?: '#'
+    // USE_EXISTING_IMAGE'da commit yazılmaz: checkout'un commit'i, deploy edilen imajınki değildir.
+    def commit       = env.USE_EXISTING_IMAGE?.toString() == 'true' ? '' : (env.GIT_COMMIT ?: '').take(7)
+    def surum        = (env.VERSION ?: '-') + (commit ? " (${commit})" : '')
     def nowStr       = new Date().format('dd.MM.yyyy HH:mm:ss', TimeZone.getTimeZone('Europe/Istanbul'))
 
     def body = """<!DOCTYPE html>
@@ -109,6 +109,11 @@ def call(Map config = [:]) {
                   <td style="padding:11px 8px;">
                     <span style="background-color:${headerColor};color:#ffffff;padding:3px 10px;border-radius:3px;font-size:12px;font-weight:bold;">${statusLabel}</span>
                   </td>
+                </tr>
+
+                <tr style="border-bottom:1px solid #eeeeee;">
+                  <td style="padding:11px 8px;color:#888888;font-weight:bold;">Sürüm</td>
+                  <td style="padding:11px 8px;color:#222222;">${surum}</td>
                 </tr>
 
                 <tr style="border-bottom:1px solid #eeeeee;">

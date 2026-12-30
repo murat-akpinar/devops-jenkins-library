@@ -20,6 +20,7 @@ def call() {
                      'LC_', 'XDG_', 'NVM_', 'npm_config_', 'MSBUILD']
     def systemVars = ['WORKSPACE', 'PWD', 'PATH', 'HOME', 'USER', 'SHELL', 'VERSION', 'APP',
                      'IP1', 'IP2', 'IP3', 'IP4', 'DEPLOY_TARGETS', 'PULL_EXISTING',
+                     'OSV_SCAN_FAILED', 'CHECKOV_SCAN_FAILED',
                      'NEXUS_URL', 'NEXUS_REGISTRY_URL', 'REGISTRY_PATH', 'SONAR_SERVER',
                      'NEXUS_CREDENTIAL_ID', 'HARBOR_CREDENTIAL_ID', 'HARBOR_REGISTRY',
                      'EXECUTOR_NUMBER', 'NODE_NAME', 'WORKSPACE_TMP', 'JENKINS_HOME', 'JENKINS_URL',

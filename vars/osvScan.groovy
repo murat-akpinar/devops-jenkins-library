@@ -27,6 +27,11 @@ def call(String tag) {
 
     def t0 = System.currentTimeMillis()
     def hasError = false
+    env.OSV_SCAN_FAILED = '0'   // gate okur: '1' ise not bu build'in taramasına dayanmıyor
+    // Kod değişmeden tekrar çalıştırmada (PULL_EXISTING=1) da taranır: yoksa taraması çöken build
+    // yeniden başlatılınca tarama atlanıyor, gate eski kayıtla geçiyordu. USE_EXISTING_IMAGE'da
+    // taranmaz: workspace'teki kod deploy edilen imajın kodu olmayabilir.
+    boolean yenidenTara = env.PULL_EXISTING == '1' && env.USE_EXISTING_IMAGE?.toString() != 'true'
 
     servicesConfig.services.each { svc ->
         def key         = svc.name?.trim()?.toUpperCase()
@@ -53,7 +58,7 @@ def call(String tag) {
         if (!scanPaths) { scanPaths = [svc.name] }
         def servicePath = scanPaths.join(', ')
 
-        if (env."DO_${key}" != '1') {
+        if (env."DO_${key}" != '1' && !yenidenTara) {
             echo "  ⏭️  [${svc.name}]: build edilmedi → tarama atlanıyor."
             return
         }
@@ -70,30 +75,30 @@ def call(String tag) {
             sh """
                 { set +x; } 2>/dev/null; printf '  │  [1/4] Uzak dizin hazırlanıyor...\\n'
                 { set -x; } 2>/dev/null
-                ssh ${SSH_OPTS} -o StrictHostKeyChecking=no ${sshUser}@${dockerScanHost} 'rm -rf /tmp/osv-input/${imageName} && mkdir -p /tmp/osv-input/${imageName}'
+                ssh ${SSH_OPTS} -o StrictHostKeyChecking=accept-new ${sshUser}@${dockerScanHost} 'rm -rf /tmp/osv-input/${imageName} && mkdir -p /tmp/osv-input/${imageName}'
                 { set +x; } 2>/dev/null; printf '  │  [2/4] Kaynak dosyalar yükleniyor...\\n  │  ${servicePath}/ ──▶ ${sshUser}@${dockerScanHost}:/tmp/osv-input/${imageName}/\\n'
                 { set -x; } 2>/dev/null
                 # scp -r tüm dizini (node_modules, .git, build çıktıları ve .env dosyaları
                 # dahil) tarama sunucusuna gönderiyordu; hem yavaştı hem de servis .env'i
                 # uzak /tmp'de kalıyordu. tar ile filtrelenip tek akışta gönderiliyor.
                 ${tarCmd} |
-                  ssh ${SSH_OPTS} -o StrictHostKeyChecking=no ${sshUser}@${dockerScanHost} 'tar -C /tmp/osv-input/${imageName} -xf -'
+                  ssh ${SSH_OPTS} -o StrictHostKeyChecking=accept-new ${sshUser}@${dockerScanHost} 'tar -C /tmp/osv-input/${imageName} -xf -'
                 { set +x; } 2>/dev/null; printf '  │  [3/4] JSON encoding düzeltiliyor (BOM temizleniyor)...\\n'
                 { set -x; } 2>/dev/null
-                ssh ${SSH_OPTS} -o StrictHostKeyChecking=no ${sshUser}@${dockerScanHost} "find /tmp/osv-input/${imageName} -name '*.json' -print0 | xargs -r -0 sed -i '1s/^\\xef\\xbb\\xbf//'"
+                ssh ${SSH_OPTS} -o StrictHostKeyChecking=accept-new ${sshUser}@${dockerScanHost} "find /tmp/osv-input/${imageName} -name '*.json' -print0 | xargs -r -0 sed -i '1s/^\\xef\\xbb\\xbf//'"
                 { set +x; } 2>/dev/null; printf '  │  [4/4] Bağımlılık taraması çalıştırılıyor...\\n'
                 { set -x; } 2>/dev/null
             """
 
             def rc = sh(returnStatus: true, script: """
-                ssh ${SSH_OPTS} -o StrictHostKeyChecking=no ${sshUser}@${dockerScanHost} '${scriptPath} --image ${imageName} --tag ${tag} --project ${appName}'
+                ssh ${SSH_OPTS} -o StrictHostKeyChecking=accept-new ${sshUser}@${dockerScanHost} '${scriptPath} --image ${imageName} --tag ${tag} --project ${appName}'
             """)
 
             // Uzak girdiyi her durumda temizle: kaynak kod tarama sunucusunda birikmesin.
             sh """
                 { set +x; } 2>/dev/null; printf '  │  Uzak girdi temizleniyor...\\n'
                 { set -x; } 2>/dev/null
-                ssh ${SSH_OPTS} -o StrictHostKeyChecking=no ${sshUser}@${dockerScanHost} 'rm -rf /tmp/osv-input/${imageName}' || true
+                ssh ${SSH_OPTS} -o StrictHostKeyChecking=accept-new ${sshUser}@${dockerScanHost} 'rm -rf /tmp/osv-input/${imageName}' || true
             """
 
             // Tetikleyici script bulgu bulunca 1 dönüyor — tarama BAŞARILI, sadece bulgu var.
@@ -115,6 +120,7 @@ def call(String tag) {
 
         } catch (e) {
             echo "  └─ ❌ [${imageName}:${tag}] başarısız: ${e.message}"
+            env.OSV_SCAN_FAILED = '1'
             if (!softFail) { hasError = true }
         }
     }
