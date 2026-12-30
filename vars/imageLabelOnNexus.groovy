@@ -43,10 +43,12 @@ def call(String serviceName, String version, String labelKey, String nexusRegist
     // Script HER ZAMAN 0 ile çıkar: `set -e` + eksik tag kombinasyonunda sh exception
     // atıyor, bu da "tag henüz yok" gibi tamamen normal bir durumu build hatasına
     // çeviriyordu. Bulunamayan değer boş çıktı olarak ifade edilir.
+    // Şifre `curl -u` ile argv'ye yazılmıyor (ps aux'ta görünürdü); curl ayarı stdin'den okuyor.
     def script = '''
+        { set +x; } 2>/dev/null
         _fetch() {
             if [ -n "${NEXUS_USER:-}" ]; then
-                curl -sf -u "$NEXUS_USER:$NEXUS_PASS" "$@"
+                printf '%s:%s' "$NEXUS_USER" "$NEXUS_PASS" | sed -e 's/[\\\\"]/\\\\&/g' -e 's/.*/user = "&"/' | curl -sf -K - "$@"
             else
                 curl -sf "$@"
             fi

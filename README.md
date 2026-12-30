@@ -206,12 +206,12 @@ Returns the shared configuration (Nexus, Harbor, SonarQube, Trivy). Edit `global
 
     // Checkov — IaC security scan
     CHECKOV_ENABLED     : true,                // false → skip step
-    CHECKOV_SOFT_FAIL   : true,                // true → pipeline continues on failure
+    CHECKOV_SOFT_FAIL   : false,               // true → pipeline continues if the scan crashes
     CHECKOV_SCRIPT_PATH : "/app/DockScan/trigger-checkov.sh",
 
     // OSV-Scanner — dependency vulnerability scan
     OSV_ENABLED         : true,                // false → skip step
-    OSV_SOFT_FAIL       : true,                // true → pipeline continues on failure
+    OSV_SOFT_FAIL       : false,               // true → pipeline continues if the scan crashes
     OSV_SCRIPT_PATH     : "/app/DockScan/trigger-osv.sh",
 ]
 ```
@@ -627,7 +627,7 @@ extra_files:
 
 ### `trivyScan(tag)`
 
-Triggers a DockerScan security scan on built images. Only services whose `DO_` flag is `'1'` (built) are scanned.
+Triggers a DockerScan security scan on built images. Services whose `DO_` flag is `'1'` (built) are scanned; if nothing changed (`PULL_EXISTING=1`, except with `USE_EXISTING_IMAGE`) all services are scanned.
 
 **Parameters:**
 - `tag` (String): Image tag to scan
@@ -661,7 +661,7 @@ trivyQualityGate(env.APP, 'D')  // A, B, C, D pass; only F fails
 
 ### `checkovScan(tag)`
 
-Runs a Checkov IaC (Infrastructure as Code) security scan over all built services. Reads `services.yml` internally and scans only services whose `DO_` flag is `'1'`.
+Runs a Checkov IaC (Infrastructure as Code) security scan over all built services. Reads `services.yml` internally and scans services whose `DO_` flag is `'1'`; if nothing changed (`PULL_EXISTING=1`, except with `USE_EXISTING_IMAGE`) all services are scanned.
 
 **Parameters:**
 - `tag` (String): Image tag to scan
@@ -671,7 +671,7 @@ Runs a Checkov IaC (Infrastructure as Code) security scan over all built service
 | Key | Default | Description |
 |-----|---------|-------------|
 | `CHECKOV_ENABLED` | `true` | `false` → skip step |
-| `CHECKOV_SOFT_FAIL` | `true` | `true` → pipeline continues on failure |
+| `CHECKOV_SOFT_FAIL` | `false` | `true` → pipeline continues if the scan crashes |
 | `CHECKOV_SCRIPT_PATH` | `/app/DockerScan/trigger-checkov.sh` | Trigger script path on remote host |
 | `DOCKERSCAN_HOST` | `YOUR_DOCKERSCAN_HOST_IP` | Remote scan host |
 | `DOCKERSCAN_SSH_USER` | `your-user` | SSH username |
@@ -711,7 +711,7 @@ checkovQualityGate(env.APP, 'D')  // A, B, C, D pass; only F fails
 
 ### `osvScan(tag)`
 
-Runs an OSV-Scanner dependency vulnerability scan over all built services. Reads `services.yml` internally and scans only services whose `DO_` flag is `'1'`.
+Runs an OSV-Scanner dependency vulnerability scan over all built services. Reads `services.yml` internally and scans services whose `DO_` flag is `'1'`; if nothing changed (`PULL_EXISTING=1`, except with `USE_EXISTING_IMAGE`) all services are scanned.
 
 **Parameters:**
 - `tag` (String): Image tag to scan
@@ -721,7 +721,7 @@ Runs an OSV-Scanner dependency vulnerability scan over all built services. Reads
 | Key | Default | Description |
 |-----|---------|-------------|
 | `OSV_ENABLED` | `true` | `false` → skip step |
-| `OSV_SOFT_FAIL` | `true` | `true` → pipeline continues on failure |
+| `OSV_SOFT_FAIL` | `false` | `true` → pipeline continues if the scan crashes |
 | `OSV_SCRIPT_PATH` | `/app/DockerScan/trigger-osv.sh` | Trigger script path on remote host |
 | `DOCKERSCAN_HOST` | `YOUR_DOCKERSCAN_HOST_IP` | Remote scan host |
 | `DOCKERSCAN_SSH_USER` | `your-user` | SSH username |
@@ -752,6 +752,8 @@ osvQualityGate(env.APP, 'D')  // A, B, C, D pass; only F fails
 ### `sendEmailNotification(config)`
 
 Sends HTML email notifications for pipeline results. Automatically resolves team keys defined via `emailTeams()` to email addresses.
+
+The environment in the e-mail comes from the `ENVIRONMENT` parameter; without it, it is guessed from the job name. The version row shows `env.VERSION` and the commit (the commit is omitted when `USE_EXISTING_IMAGE=true`).
 
 **Parameters (Map, all optional):**
 - `status` (String): `'success'`, `'failure'` or `'aborted'` (default: the build result)
@@ -950,11 +952,17 @@ sabitlemek için: `@Library('devops-jenkins-library@v2.0') _`
 | Compose'da kullanılıp `.env`'de olmayan `${VAR}` deploy'u durduruyor | Boş şifre/port ile "başarılı" deploy olmuyor | `${VAR:-}` |
 | `composeWaitTimeout` varsayılanı 180 → 420 sn | Yavaş açılan servisler yanlışlıkla fail olmuyor | `composeWaitTimeout: 180` |
 | `PULL_EXISTING=1` iken Sonar analizi ve gate atlanıyor | Değişiklik yokken tekrar tarama yapılmıyor (Diff Check'ten sonra çağrılıyorsa) | — |
+| Checkov/OSV taraması çökerse build duruyor (`*_SOFT_FAIL` varsayılanı `true` → `false`) | Gate, eski bir taramanın kaydıyla "geçti" demiyor. DockerScan'e ulaşılamazken yayın da çıkamaz | `CHECKOV_SOFT_FAIL: true`, `OSV_SOFT_FAIL: true` (gate "DOĞRULANMADI" uyarısı basar) |
+| Hiçbir servis değişmediğinde de taramalar çalışıyor (`USE_EXISTING_IMAGE` hariç) | Taraması çöken build yeniden başlatılınca tarama atlanmıyor | — |
+| Sunucudaki `/app/<app>/.env` izni `600` | Şifreleri sunucudaki diğer kullanıcılar okuyamıyor. `.env`'i container'a mount eden ya da compose'u başka bir kullanıcıyla çalıştıran projelerde okuma hatası verebilir | — |
+| DockerScan bağlantısı `StrictHostKeyChecking=accept-new` (agent'ta OpenSSH ≥ 7.6) | Host anahtarı değişirse bağlantı durur; sunucu yeniden kurulduysa agent'ta `ssh-keygen -R <host>` | — |
+| E-postadaki ortam `ENVIRONMENT` parametresinden alınıyor; sürüm satırı eklendi | Job adında "prod" geçmeyen prod yayını "TEST" diye bildirilmiyor | — |
 
 **Güvenlik düzeltmesi:** `pullService`, `runTestsInContainer` ve `trivyScan` Nexus şifresini
 shell komut satırına gömüyordu; değer agent'ta (ve DockerScan sunucusunda) `ps aux` ile
 okunabiliyordu. Artık stdin üzerinden aktarılıyor. Şifresinde tek tırnak bulunan kurulumlar
-önceden çalışmıyordu, artık çalışıyor.
+önceden çalışmıyordu, artık çalışıyor. `checkTagOnNexus` ve `imageLabelOnNexus` da artık
+`curl -u` kullanmıyor.
 
 **Doğrulama:** `groovy tools/syntax-check.groovy` ile `vars/` sözdizimi denetlenir; her
 push/PR'da GitHub Actions üzerinden otomatik çalışır.

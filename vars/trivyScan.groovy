@@ -20,6 +20,10 @@ def call(String tag) {
   📂 Script  : ${scriptPath}"""
 
     def t0 = System.currentTimeMillis()
+    // Kod değişmeden tekrar çalıştırmada (PULL_EXISTING=1) da taranır: yoksa taraması çöken build
+    // yeniden başlatılınca tarama atlanıyor, gate eski kayıtla geçiyordu. USE_EXISTING_IMAGE'da
+    // taranmaz: rollback yeni bir taramaya takılmasın.
+    boolean yenidenTara = env.PULL_EXISTING == '1' && env.USE_EXISTING_IMAGE?.toString() != 'true'
     try {
         // Kimlik bilgileri bilerek Groovy ile interpolate EDİLMİYOR. Önceki sürümde gerçek
         // değerler ssh komut satırına gömülüyordu; hem Jenkins agent'ının hem de DockerScan
@@ -29,7 +33,7 @@ def call(String tag) {
             servicesConfig.services.each { svc ->
                 def key       = svc.name?.trim()?.toUpperCase()
                 def imageName = svc.image_name ?: svc.name
-                if (env."DO_${key}" != '1') {
+                if (env."DO_${key}" != '1' && !yenidenTara) {
                     echo "  ⏭️  [${svc.name}]: build edilmedi → tarama atlanıyor."
                     return
                 }
@@ -37,10 +41,10 @@ def call(String tag) {
                 if (withAuth) {
                     sh """
                         printf '%s\\n%s\\n' "\$NEXUS_USER" "\$NEXUS_PASS" |
-                          ssh ${SSH_OPTS} -o StrictHostKeyChecking=no ${sshUser}@${dockerScanHost} 'read -r U; read -r P; NEXUS_USER="\$U" NEXUS_PASS="\$P" ${scriptPath} --image ${imageName} --tag ${tag}'
+                          ssh ${SSH_OPTS} -o StrictHostKeyChecking=accept-new ${sshUser}@${dockerScanHost} 'read -r U; read -r P; NEXUS_USER="\$U" NEXUS_PASS="\$P" ${scriptPath} --image ${imageName} --tag ${tag}'
                     """
                 } else {
-                    sh """ssh ${SSH_OPTS} -o StrictHostKeyChecking=no ${sshUser}@${dockerScanHost} '${scriptPath} --image ${imageName} --tag ${tag}'"""
+                    sh """ssh ${SSH_OPTS} -o StrictHostKeyChecking=accept-new ${sshUser}@${dockerScanHost} '${scriptPath} --image ${imageName} --tag ${tag}'"""
                 }
                 echo "  └─ ✅ [${imageName}:${tag}] tamamlandı"
             }

@@ -49,12 +49,12 @@ def call() {
 
         // ── Checkov ──────────────────────────────────────────────────────────
         CHECKOV_ENABLED     : true,                                 // false → adımı atla
-        CHECKOV_SOFT_FAIL   : true,                                 // true → hata olsa pipeline devam eder
+        CHECKOV_SOFT_FAIL   : false,                                // true → tarama çökse de pipeline devam eder
         CHECKOV_SCRIPT_PATH : '/app/DockerScan/trigger-checkov.sh', // uzak sunucudaki tetikleyici script
 
         // ── OSV-Scanner ──────────────────────────────────────────────────────
         OSV_ENABLED         : true,                                 // false → adımı atla
-        OSV_SOFT_FAIL       : true,                                 // true → hata olsa pipeline devam eder
+        OSV_SOFT_FAIL       : false,                                // true → tarama çökse de pipeline devam eder
         OSV_SCRIPT_PATH     : '/app/DockerScan/trigger-osv.sh',     // uzak sunucudaki tetikleyici script
 
     ]
