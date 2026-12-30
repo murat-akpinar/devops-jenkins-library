@@ -177,7 +177,6 @@ pipeline {
 
                     def servicesConfig = readYaml file: 'services.yml'
                     env.APP            = servicesConfig.app_name
-                    env.RECIPIENT_EMAIL = servicesConfig.recipients ?: ''
                     def envConfig = servicesConfig.environments?."${params.ENVIRONMENT}"
                     env.GLOBAL_TARGETS = envConfig?.deploy_targets
                         ? envConfig.deploy_targets.collect { it.toString().trim() }.join(',')
@@ -774,19 +773,16 @@ osvQualityGate(env.APP, 'D')  // A, B, C, D geçer; sadece F durdurur
 
 Pipeline sonuçlarını HTML e-posta ile bildirir. `emailTeams()` ile tanımlı takım anahtarlarını otomatik olarak e-posta adreslerine çevirir.
 
-**Parametreler (Map):**
-- `status` (String): `'success'`, `'failure'` veya `'aborted'`
-- `appName` (String): Uygulama adı
-- `recipientEmail` (String): Alıcı adresi veya `emailTeams()` anahtarı (virgülle birden fazla)
-- `nexusUrl` (String, opsiyonel): Nexus URL
+**Parametreler (Map, tümü opsiyonel):**
+- `status` (String): `'success'`, `'failure'` veya `'aborted'` (varsayılan: build sonucu)
+- `appName` (String): Uygulama adı (varsayılan: `env.APP`)
+- `recipientEmail` (String): Alıcı adresi veya `emailTeams()` anahtarı, virgülle birden fazla (varsayılan: `env.RECIPIENT_EMAIL`)
 
 ```groovy
-sendEmailNotification([
-    status        : 'success',
-    appName       : env.APP,
-    recipientEmail: env.RECIPIENT_EMAIL,  // örn: 'Takim_1, Takim_2'
-    nexusUrl      : env.NEXUS_URL
-])
+post {
+    always  { sendEmailNotification(recipientEmail: 'Takim_1, Takim_2') }
+    cleanup { cleanWs() }
+}
 ```
 
 ---
@@ -808,7 +804,7 @@ def call() {
 }
 ```
 
-`services.yml`'de `recipients: 'Takim_1, Takim_2'` ile kullanılır.
+Jenkinsfile'da `sendEmailNotification(recipientEmail: 'Takim_1, Takim_2')` ile kullanılır.
 
 ---
 
@@ -820,7 +816,6 @@ def call() {
 
 ```yaml
 app_name: my-project                   # Uygulama adı (deploy path: /app/my-project/)
-recipients: 'Takim_1, Takim_2'         # E-posta alıcıları (emailTeams anahtarı veya direkt adres)
 
 environments:                          # Ortam başına deploy hedefleri
   test:
@@ -861,7 +856,6 @@ services:
 | Alan | Zorunlu | Açıklama |
 |------|---------|----------|
 | `app_name` | ✅ | Uygulama adı (pipeline `env.APP` olarak okunur) |
-| `recipients` | ❌ | E-posta alıcıları (virgülle ayrılmış takım anahtarı veya adres) |
 | `environments` | ✅ | Ortam başına deploy hedefleri |
 
 **Servis Alanları:**

@@ -39,7 +39,6 @@ Create a `services.yml` file in your project's **root directory**. This file def
 
 ```yaml
 app_name: my-project                   # Application name — deploy path: /app/my-project/
-recipients: 'Team_1, Team_2'           # Email recipients (emailTeams key or direct address)
 
 environments:                          # Deploy targets per environment
   test:
@@ -77,7 +76,6 @@ services:
 | Field | Required | Description |
 |-------|----------|-------------|
 | `app_name` | ✅ | Application name; deploy path becomes `/app/<app_name>/` |
-| `recipients` | ❌ | Notification emails (`emailTeams` key or direct address) |
 | `environments` | ✅ | Per-environment `deploy_targets` IP list, `ssh_user`, `ssh_port` |
 | `services[].name` | ✅ | Service name |
 | `services[].path` | ✅ | Service directory (for git diff) |
@@ -163,7 +161,6 @@ pipeline {
                     }
                     def servicesConfig = readYaml file: 'services.yml'
                     env.APP             = servicesConfig.app_name ?: error("'app_name' is not defined in services.yml!")
-                    env.RECIPIENT_EMAIL = servicesConfig.recipients ?: ''
                     def envConfig = servicesConfig.environments?."${params.ENVIRONMENT}"
                     if (!envConfig) error "'${params.ENVIRONMENT}' environment is not defined in services.yml!"
                     env.GLOBAL_TARGETS = envConfig.deploy_targets
@@ -217,24 +214,9 @@ pipeline {
     }
 
     post {
-        success {
-            script {
-                sendEmailNotification([status: 'success', appName: env.APP, recipientEmail: env.RECIPIENT_EMAIL, nexusUrl: env.NEXUS_URL])
-            }
-        }
-        failure {
-            script {
-                sendEmailNotification([status: 'failure', appName: env.APP, recipientEmail: env.RECIPIENT_EMAIL, nexusUrl: env.NEXUS_URL])
-            }
-        }
-        aborted {
-            script {
-                sendEmailNotification([status: 'aborted', appName: env.APP, recipientEmail: env.RECIPIENT_EMAIL, nexusUrl: env.NEXUS_URL])
-            }
-        }
-        always {
-            cleanWs(deleteDirs: true, disableDeferredWipeout: true, notFailBuild: true)
-        }
+        // Recipients: write addresses or team names from vars/emailTeams.groovy, comma-separated
+        always  { sendEmailNotification(recipientEmail: 'Team_1, Team_2') }
+        cleanup { cleanWs(deleteDirs: true, disableDeferredWipeout: true, notFailBuild: true) }
     }
 }
 ```
@@ -323,7 +305,6 @@ services:
 
 ```yaml
 app_name: my-app
-recipients: 'dev@company.com'
 environments:
   test:
     deploy_targets:
@@ -342,7 +323,6 @@ services:
 
 ```yaml
 app_name: my-app
-recipients: 'Team_1'
 environments:
   test:
     deploy_targets:
@@ -368,7 +348,6 @@ services:
 
 ```yaml
 app_name: my-app
-recipients: 'Team_1, Team_2'
 environments:
   test:
     deploy_targets:
@@ -430,7 +409,7 @@ def call() {
 }
 ```
 
-Use in `services.yml` with `recipients: 'Team_1, Team_2'`.
+Used in the Jenkinsfile as `sendEmailNotification(recipientEmail: 'Team_1, Team_2')`.
 
 ### Updating globalConfig.groovy
 

@@ -39,7 +39,6 @@ Projenizin **root dizininde** `services.yml` dosyası oluşturun. Bu dosya uygul
 
 ```yaml
 app_name: my-project                   # Uygulama adı — deploy path: /app/my-project/
-recipients: 'Takim_1, Takim_2'         # E-posta alıcıları (emailTeams anahtarı veya direkt adres)
 
 environments:                          # Ortam başına deploy hedefleri
   test:
@@ -77,7 +76,6 @@ services:
 | Alan | Zorunlu | Açıklama |
 |------|---------|----------|
 | `app_name` | ✅ | Uygulama adı; deploy path `/app/<app_name>/` olarak belirlenir |
-| `recipients` | ❌ | Bildirim e-postaları (`emailTeams` anahtarı veya doğrudan adres) |
 | `environments` | ✅ | Ortam başına `deploy_targets` IP listesi, `ssh_user`, `ssh_port` |
 | `services[].name` | ✅ | Servis adı |
 | `services[].path` | ✅ | Servis dizini (git diff için) |
@@ -163,7 +161,6 @@ pipeline {
                     }
                     def servicesConfig = readYaml file: 'services.yml'
                     env.APP             = servicesConfig.app_name ?: error("❌ services.yml içinde 'app_name' tanımlı değil!")
-                    env.RECIPIENT_EMAIL = servicesConfig.recipients ?: ''
                     def envConfig = servicesConfig.environments?."${params.ENVIRONMENT}"
                     if (!envConfig) error "❌ '${params.ENVIRONMENT}' ortamı services.yml içinde tanımlı değil!"
                     env.GLOBAL_TARGETS = envConfig.deploy_targets
@@ -217,24 +214,9 @@ pipeline {
     }
 
     post {
-        success {
-            script {
-                sendEmailNotification([status: 'success', appName: env.APP, recipientEmail: env.RECIPIENT_EMAIL, nexusUrl: env.NEXUS_URL])
-            }
-        }
-        failure {
-            script {
-                sendEmailNotification([status: 'failure', appName: env.APP, recipientEmail: env.RECIPIENT_EMAIL, nexusUrl: env.NEXUS_URL])
-            }
-        }
-        aborted {
-            script {
-                sendEmailNotification([status: 'aborted', appName: env.APP, recipientEmail: env.RECIPIENT_EMAIL, nexusUrl: env.NEXUS_URL])
-            }
-        }
-        always {
-            cleanWs(deleteDirs: true, disableDeferredWipeout: true, notFailBuild: true)
-        }
+        // E-posta alıcıları: adres ya da vars/emailTeams.groovy'deki takım adı, virgülle birden fazla
+        always  { sendEmailNotification(recipientEmail: 'Takim_1, Takim_2') }
+        cleanup { cleanWs(deleteDirs: true, disableDeferredWipeout: true, notFailBuild: true) }
     }
 }
 ```
@@ -323,7 +305,6 @@ services:
 
 ```yaml
 app_name: my-app
-recipients: 'dev@company.com'
 environments:
   test:
     deploy_targets:
@@ -342,7 +323,6 @@ services:
 
 ```yaml
 app_name: my-app
-recipients: 'Takim_1'
 environments:
   test:
     deploy_targets:
@@ -368,7 +348,6 @@ services:
 
 ```yaml
 app_name: my-app
-recipients: 'Takim_1, Takim_2'
 environments:
   test:
     deploy_targets:
@@ -430,7 +409,7 @@ def call() {
 }
 ```
 
-`services.yml`'de `recipients: 'Takim_1, Takim_2'` ile kullanılır.
+Jenkinsfile'da `sendEmailNotification(recipientEmail: 'Takim_1, Takim_2')` ile kullanılır.
 
 ### globalConfig.groovy Güncelleme
 

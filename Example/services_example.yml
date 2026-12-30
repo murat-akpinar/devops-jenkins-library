@@ -1,5 +1,4 @@
 app_name: my-project
-recipients: 'Takim_1, Takim_2'
 
 # SSH kullanıcısı ve portu ortam bazında burada tanımlanır — globalConfig'te DEĞİL.
 # globalConfig tüm projelerin paylaştığı tek dosyadır; bu değerler proje ve ortam

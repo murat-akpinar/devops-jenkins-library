@@ -54,7 +54,6 @@ environment {
 
 ```yaml
 app_name: my-project                   # Uygulama adı — deploy path: /app/my-project/
-recipients: 'Takim_1, Takim_2'         # E-posta alıcıları
 
 environments:                          # Ortam başına deploy hedefleri
   test:

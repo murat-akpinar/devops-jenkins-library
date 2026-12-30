@@ -177,7 +177,6 @@ pipeline {
 
                     def servicesConfig = readYaml file: 'services.yml'
                     env.APP             = servicesConfig.app_name
-                    env.RECIPIENT_EMAIL = servicesConfig.recipients ?: ''
                     def envConfig = servicesConfig.environments?."${params.ENVIRONMENT}"
                     env.GLOBAL_TARGETS = envConfig?.deploy_targets
                         ? envConfig.deploy_targets.collect { it.toString().trim() }.join(',')
@@ -773,19 +772,16 @@ osvQualityGate(env.APP, 'D')  // A, B, C, D pass; only F fails
 
 Sends HTML email notifications for pipeline results. Automatically resolves team keys defined via `emailTeams()` to email addresses.
 
-**Parameters (Map):**
-- `status` (String): `'success'`, `'failure'`, or `'aborted'`
-- `appName` (String): Application name
-- `recipientEmail` (String): Recipient address or `emailTeams()` key (comma-separated for multiple)
-- `nexusUrl` (String, optional): Nexus URL
+**Parameters (Map, all optional):**
+- `status` (String): `'success'`, `'failure'` or `'aborted'` (default: the build result)
+- `appName` (String): Application name (default: `env.APP`)
+- `recipientEmail` (String): Address or `emailTeams()` key, comma-separated for several (default: `env.RECIPIENT_EMAIL`)
 
 ```groovy
-sendEmailNotification([
-    status        : 'success',
-    appName       : env.APP,
-    recipientEmail: env.RECIPIENT_EMAIL,  // e.g. 'Team_1, Team_2'
-    nexusUrl      : env.NEXUS_URL
-])
+post {
+    always  { sendEmailNotification(recipientEmail: 'Team_1, Team_2') }
+    cleanup { cleanWs() }
+}
 ```
 
 ---
@@ -807,7 +803,7 @@ def call() {
 }
 ```
 
-Used in `services.yml` with `recipients: 'Team_1, Team_2'`.
+Used in the Jenkinsfile as `sendEmailNotification(recipientEmail: 'Team_1, Team_2')`.
 
 ---
 
@@ -819,7 +815,6 @@ Used in `services.yml` with `recipients: 'Team_1, Team_2'`.
 
 ```yaml
 app_name: my-project                   # Application name (deploy path: /app/my-project/)
-recipients: 'Team_1, Team_2'           # Email recipients (emailTeams key or direct address)
 
 environments:                          # Deploy targets per environment
   test:
@@ -860,7 +855,6 @@ services:
 | Field | Required | Description |
 |-------|----------|-------------|
 | `app_name` | ✅ | Application name (read as `env.APP` in the pipeline) |
-| `recipients` | ❌ | Email recipients (comma-separated team keys or addresses) |
 | `environments` | ✅ | Deploy targets per environment |
 
 **Service Fields:**
