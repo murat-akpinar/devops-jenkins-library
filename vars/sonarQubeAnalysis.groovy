@@ -8,6 +8,13 @@ def call(String serverName, Map options = [:]) {
         echo "⏭️ USE_EXISTING_IMAGE aktif → SonarQube analizi atlandı."
         return
     }
+    // Diff Check'ten SONRA çağrılan pipeline'larda: hiçbir servis değişmediyse kod zaten
+    // taranmış demektir. Sonar'ı Diff Check'ten ÖNCE çağıran eski Jenkinsfile'larda
+    // PULL_EXISTING o anda henüz set edilmediği için davranış değişmez.
+    if (env.PULL_EXISTING == '1') {
+        echo "⏭️ Hiçbir serviste değişiklik yok (PULL_EXISTING=1) → SonarQube analizi atlandı."
+        return
+    }
     def bar = '═' * 60
     def dotnetRoot = options.dotnetRoot ?: env.DOTNET_ROOT ?: '/home/jenkins/.dotnet'
 

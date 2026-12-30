@@ -60,108 +60,17 @@ pipeline {
             }
         }
 
+        // Stage gövdeleri kütüphanede (vars/tagCheckStage, diffCheckStage, buildAndPushStage,
+        // runTestsStage): biçim/mantık değişikliği Jenkinsfile'lara dokunmadan dağılır.
+        stage('Tag Check on Nexus') { steps { tagCheckStage() } }
+        stage('Diff Check')         { steps { diffCheckStage() } }
+
+        // Sonar bilerek Diff Check'ten SONRA: değişiklik yoksa (PULL_EXISTING=1) analiz ve
+        // gate atlanır, gate yine de Build & Push'tan önce olduğu için build'i bloklar.
         stage('SonarQube Analysis') { steps { sonarQubeAnalysis(env.SONAR_SERVER) } }
         stage('SonarQube Quality Gate') { steps { sonarQubeQualityGate() } }
 
-        stage('Tag Check on Nexus') {
-            steps {
-                script {
-                    boolean force = (params.FORCE_REBUILD?.toString() == 'true')
-                    boolean useExisting = (params.USE_EXISTING_IMAGE?.toString() == 'true')
-                    if (force) { echo "🔁 FORCE_REBUILD aktif, tag kontrolü atlandı."; return }
-                    def servicesConfig = readYaml file: 'services.yml'
-                    def tagExistsMap = [:]
-                    servicesConfig.services.each { svc ->
-                        def key = normalizeKey(svc.name)
-                        def imageName = resolveImageName(svc.name, svc.image_name)
-                        def exists = checkTagOnNexus(imageName, env.VERSION, env.NEXUS_URL, env.REGISTRY_PATH, env.NEXUS_CREDENTIAL_ID ?: '')
-                        tagExistsMap[key] = exists ? '1' : '0'
-                        echo "🗂️ Tag kontrolü [${svc.name}]: ${exists ? 'VAR' : 'YOK'}"
-                    }
-                    tagExistsMap.each { key, value -> setTagExists(key, value) }
-                    if (useExisting) {
-                        def allTagsExist = tagExistsMap.every { it.value == '1' }
-                        if (!allTagsExist) { error "⛔ USE_EXISTING_IMAGE=true seçili fakat bazı tag'ler bulunamadı." }
-                    }
-                }
-            }
-        }
-
-        stage('Diff Check') {
-            steps {
-                script {
-                    boolean force = (params.FORCE_REBUILD?.toString() == 'true')
-                    boolean useExisting = (params.USE_EXISTING_IMAGE?.toString() == 'true')
-                    env.PULL_EXISTING = '0'
-                    def servicesConfig = readYaml file: 'services.yml'
-                    def prev = env.GIT_PREVIOUS_SUCCESSFUL_COMMIT
-                    def curr = env.GIT_COMMIT
-                    def prevOk = prev?.trim() && (sh(script: "git cat-file -e ${prev}^{commit}", returnStatus: true) == 0)
-                    def currOk = curr?.trim() && (sh(script: "git cat-file -e ${curr}^{commit}", returnStatus: true) == 0)
-                    def hasBaseline = prevOk && currOk
-                    if (useExisting) {
-                        servicesConfig.services.each { svc -> setDoFlag(normalizeKey(svc.name), '0') }
-                        env.PULL_EXISTING = '1'
-                        echo "♻️ USE_EXISTING_IMAGE=true → diff olsa bile build/push atlanacak, mevcut imaj çekilecek."
-                    } else {
-                        servicesConfig.services.each { svc ->
-                            def key = normalizeKey(svc.name)
-                            def exists = tagExists(key)
-                            if (force || !exists || !hasBaseline) {
-                                setDoFlag(key, '1')
-                                echo "🔨 [${svc.name}]: Tag yok, FORCE_REBUILD aktif veya önceki commit bulunamadı → build yapılacak"
-                            } else {
-                                def changed = checkDiff(svc.path, prev, curr)
-                                setDoFlag(key, (changed == 1) ? '1' : '0')
-                                echo "🔍 [${svc.name}]: Tag mevcut → diff kontrolü yapıldı, değişiklik ${changed == 1 ? 'VAR' : 'YOK'}"
-                            }
-                        }
-                    }
-                    // Hiçbir servis build edilmeyecekse (tag mevcut, kodda değişiklik yok) deploy yine
-                    // de yapılır: aynı sürümü tekrar çıkarmak ve compose dosyasındaki değişiklikleri
-                    // uygulamak için. PULL_EXISTING=1 → deployAllServices mevcut imajlarla tüm servisleri deploy eder.
-                    if (!useExisting && servicesConfig.services.every { doFlag(normalizeKey(it.name)) == '0' }) {
-                        env.PULL_EXISTING = '1'
-                        echo "♻️ Hiçbir serviste değişiklik yok → build atlanacak, mevcut imajlarla deploy edilecek."
-                    }
-                    echo "🔁 Final Karar:"
-                    servicesConfig.services.each { svc ->
-                        def key = normalizeKey(svc.name)
-                        echo "  - ${svc.name}: ${doFlag(key) == '1' ? 'Build yapılacak' : 'Tag mevcut ve değişiklik yok → atlanacak'}"
-                    }
-                }
-            }
-        }
-
-        stage('Build & Push Services') {
-            steps {
-                script {
-                    def servicesConfig = readYaml file: 'services.yml'
-                    servicesConfig.services.each { svc ->
-                        def key = normalizeKey(svc.name)
-                        def imageName = resolveImageName(svc.name, svc.image_name)
-                        if (doFlag(key) == '1') {
-                            buildAndPushService([
-                                serviceName      : imageName,
-                                version          : env.VERSION,
-                                servicePath      : svc.path,
-                                dockerfile       : svc.dockerfile ?: 'Dockerfile',
-                                nexusUrl         : env.NEXUS_URL,
-                                nexusRegistryUrl : env.NEXUS_REGISTRY_URL,
-                                registryPath     : env.REGISTRY_PATH,
-                                jenkinsRegistry  : env.HARBOR_REGISTRY,
-                                envFile          : svc.env_file,
-                                target           : svc.target,        // opsiyonel: multi-stage Dockerfile stage'i
-                                pushLatest       : svc.push_latest,   // opsiyonel: false → :latest push edilmez
-                                buildArgs        : svc.build_args ?: [:] // opsiyonel: Dockerfile ARG'ları
-                            ])
-                        } else {
-                            echo "⏭️ [${svc.name}]: değişiklik yok — build & push atlanıyor."
-                        }
-                    }
-                }
-            }
-        }
+        stage('Build & Push Services') { steps { buildAndPushStage() } }
 
         stage('Checkov IaC Scan')        { steps { checkovScan(env.VERSION) } }
         stage('Checkov Quality Gate')    { steps { checkovQualityGate(env.APP, 'C') } }
@@ -175,37 +84,7 @@ pipeline {
         // henüz çekmediği imajları da sildiği için artık kullanılmıyor.
         stage('Docker Cleanup') { steps { dockerCleanup() } }
 
-        stage('Run Tests') {
-            steps {
-                script {
-                    def servicesConfig = readYaml file: 'services.yml'
-                    def targetList = resolveTargets(null)
-                    def testTarget = targetList ? targetList[0] : null
-                    servicesConfig.services.each { svc ->
-                        def key = normalizeKey(svc.name)
-                        if (doFlag(key) == '1' && svc.test_command && testTarget) {
-                            runTestsInContainer([
-                                serviceName      : resolveImageName(svc.name, svc.image_name),
-                                version          : env.VERSION,
-                                nexusUrl         : env.NEXUS_URL,
-                                nexusRegistryUrl : env.NEXUS_REGISTRY_URL,
-                                registryPath     : env.REGISTRY_PATH,
-                                deployIp         : testTarget,
-                                testCommand      : svc.test_command,
-                                sshPort          : svc.ssh_port ?: globalSshPort(),
-                                sshUser          : svc.ssh_user ?: env.GLOBAL_SSH_USER
-                            ])
-                        } else if (doFlag(key) == '1' && !testTarget) {
-                            echo "⏭️ [${svc.name}]: test hedef IP yok → test stage'i atlanıyor."
-                        } else if (doFlag(key) == '1') {
-                            echo "⏭️ [${svc.name}]: test komutu tanımlı değil → test stage'i atlanıyor."
-                        } else {
-                            echo "⏭️ [${svc.name}]: build edilmedi → test stage'i atlanıyor."
-                        }
-                    }
-                }
-            }
-        }
+        stage('Run Tests') { steps { runTestsStage() } }
 
         // deployAllServices(): imajları tüm hedeflere önden çeker, sonra yalnızca değişen
         // servisleri deploy eder ve `docker compose up`ı her host'ta tam olarak bir kez çalıştırır.
@@ -263,28 +142,4 @@ pipeline {
             cleanWs(deleteDirs: true, disableDeferredWipeout: true, notFailBuild: true)
         }
     }
-}
-
-// Helpers
-def normalizeKey(String name) { name?.trim()?.toUpperCase() }
-// GLOBAL_SSH_PORT tanımlı değilse boştur; boş string'e toInteger() çağırmak
-// NumberFormatException atar. null döndürülür ki kütüphane kendi varsayılanına düşsün.
-def globalSshPort() {
-    env.GLOBAL_SSH_PORT?.trim() ? env.GLOBAL_SSH_PORT.toInteger() : null
-}
-def resolveImageName(String name, String imageName) { imageName ?: name }
-def setTagExists(String key, String value) { env."TAG_EXISTS_${key}" = value }
-def tagExists(String key) { env."TAG_EXISTS_${key}" == '1' }
-def setDoFlag(String key, String value) { env."DO_${key}" = value }
-def doFlag(String key) { env."DO_${key}" ?: '0' }
-
-// Öncelik sırası: pipeline parametresi DEPLOY_TARGETS → services.yml global deploy_targets
-def resolveTargets(svc) {
-    if (env.DEPLOY_TARGETS?.trim()) {
-        return env.DEPLOY_TARGETS.split(',').collect { it.trim() }.findAll { it }
-    }
-    if (env.GLOBAL_TARGETS?.trim()) {
-        return env.GLOBAL_TARGETS.split(',').collect { it.trim() }.findAll { it }
-    }
-    return []
 }

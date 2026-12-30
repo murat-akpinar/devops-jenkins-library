@@ -136,7 +136,7 @@ def call(Map config) {
                 pruneImages            : pruneImages,
                 forceRecreate          : forceRecreate,
                 composeWait            : (config.composeWait != null) ? config.composeWait : true,
-                composeWaitTimeout     : config.composeWaitTimeout ?: 180,
+                composeWaitTimeout     : config.composeWaitTimeout, // null → deployService varsayılanı (420)
                 pruneDangling          : (config.pruneDangling != null) ? config.pruneDangling : true
             ])
         }

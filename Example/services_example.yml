@@ -25,6 +25,8 @@ environments:
       - 192.168.3.11
 
 services:
+  # path       = Docker build context (tek dizin)
+  # diff_paths = git diff'te izlenecek yollar (opsiyonel, verilmezse path kullanılır)
   - name: backend
     path: backend/
     dockerfile: Dockerfile          # varsayılan: Dockerfile
@@ -34,8 +36,12 @@ services:
     extra_files:
       - { src: "default.conf", dest: "/app/my-project/default.conf" }
 
+  # Servis kendi dizini dışındaki paylaşılan koda da bağlıysa diff_paths kullanın
   - name: frontend
     path: frontend/
+    diff_paths:
+      - frontend/
+      - shared/
     dockerfile: Dockerfile
     image_name: myapp_frontend
     env_file: frontend/.env
@@ -44,6 +50,20 @@ services:
     build_args:
       NEXT_PUBLIC_DEPLOY_ENV: production
     push_latest: false              # opsiyonel: :latest tag'i push edilmesin (varsayılan: true)
+
+  # Monorepo: Dockerfile kardeş projeleri kopyaladığı için build context repo kökü olmak
+  # zorunda. diff_paths verilmezse repodaki HER değişiklik bu servisi de yeniden build
+  # ettirir. Paylaşılan projeleri eklemeyi unutmayın; eksik kalırsa o kod değiştiğinde
+  # servis build edilmez ve eski imaj deploy edilir.
+  - name: api
+    path: .
+    diff_paths:
+      - src/Api/
+      - src/Services/
+      - MyApp.sln
+    scan_path: src/Api/
+    dockerfile: src/Api/Dockerfile
+    image_name: myapp_api
 
 # ── Servis bazlı opsiyonel alanlar ──────────────────────────────────────────
 #   scan_path                  : Checkov/OSV taramasının kapsayacağı dizin ya da dizin listesi.
@@ -57,6 +77,7 @@ services:
 #                                olan servislerde (path: '.') gereklidir — aksi halde tarama
 #                                tüm repoyu kapsar ve başka servislerin bağımlılıkları
 #                                ikinci kez sayılıp proje notunu şişirir.
+#   diff_paths                 : git diff'te izlenecek yol listesi (varsayılan: path)
 #   target                     : multi-stage Dockerfile'da build edilecek stage (--target)
 #   push_latest                : false → :latest tag'i push edilmez (build cache'i zayıflar)
 #   deploy_targets             : bu servise özel hedef IP listesi (environments'ı ezer)
@@ -67,4 +88,5 @@ services:
 #
 # NOT: checkDiff() artık submodule path'lerini tanır — `path` bir submodule ise
 # superproject'teki gitlink bump'lanmamış olsa bile değişiklik yakalanır.
-# `path` alanına liste de verilebilir (ör. [backend/, shared/]).
+# Birden fazla dizin izlemek için `path`'e liste vermeyin (build context tek dizindir),
+# `diff_paths` kullanın.
